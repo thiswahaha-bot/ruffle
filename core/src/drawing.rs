@@ -6,12 +6,12 @@ use ruffle_render::shape_utils::{
     DistilledShape, DrawCommand, DrawPath, FillRule, cubic_curve_bounds, quadratic_curve_bounds,
 };
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::RefCell;
 use swf::{FillStyle, LineStyle, Point, Rectangle, Twips};
 
 #[derive(Clone, Debug)]
 pub struct Drawing {
-    render_handle: OnceCell<ShapeHandle>,
+    render_handle: RefCell<Option<ShapeHandle>>,
     shape_bounds: Rectangle<Twips>,
     edge_bounds: Rectangle<Twips>,
     paths: Vec<DrawingPath>,
@@ -35,7 +35,7 @@ impl Default for Drawing {
 impl Drawing {
     pub fn new() -> Self {
         Self {
-            render_handle: OnceCell::new(),
+            render_handle: RefCell::new(None),
             shape_bounds: Default::default(),
             edge_bounds: Default::default(),
             paths: Vec::new(),
@@ -52,7 +52,7 @@ impl Drawing {
 
     fn mark_dirty(&mut self) {
         self.is_empty = false;
-        self.render_handle.take();
+        self.render_handle.borrow_mut().take();
     }
 
     /// Set fill style and reset fill rule to default.
@@ -108,7 +108,7 @@ impl Drawing {
         self.is_empty = true;
 
         // An empty drawing doesn't need to hold onto a `ShapeHandle`.
-        self.render_handle.take();
+        self.render_handle.borrow_mut().take();
     }
 
     pub fn set_line_style(&mut self, style: Option<LineStyle>) {
@@ -191,11 +191,18 @@ impl Drawing {
             return None;
         }
 
-        let handle = self
-            .render_handle
-            .get_or_init(|| renderer.register_shape(self.distill(), self));
+        if let Some(handle) = self.render_handle.borrow().as_ref() {
+            return Some(handle.clone());
+        }
 
-        Some(handle.clone())
+        let handle = renderer.register_shape(self.distill(), self);
+        *self.render_handle.borrow_mut() = Some(handle.clone());
+        Some(handle)
+    }
+
+    /// Drops the cached GPU `ShapeHandle` while preserving all vector paths/outlines.
+    pub fn clear_render_handle(&self) -> bool {
+        self.render_handle.borrow_mut().take().is_some()
     }
 
     fn distill(&self) -> DistilledShape<'_> {

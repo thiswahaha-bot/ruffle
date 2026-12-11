@@ -1023,6 +1023,16 @@ impl Player {
         self.needs_render = true;
     }
 
+    pub fn set_cache_policy(&mut self, policy: crate::cache_policy::CachePolicy) {
+        self.mutate_with_update_context(|context| {
+            context.library.set_cache_policy(policy);
+        });
+    }
+
+    pub fn cache_policy(&mut self) -> crate::cache_policy::CachePolicy {
+        self.mutate_with_update_context(|context| context.library.cache_policy())
+    }
+
     pub fn set_show_menu(&mut self, show_menu: bool) {
         self.mutate_with_update_context(|context| {
             let stage = context.stage;
