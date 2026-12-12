@@ -41,6 +41,7 @@ futures = { workspace = true }
 gilrs = "0.11"
 image = { workspace = true, features = ["png"] }
 memmap2 = { workspace = true }
+mimalloc = "0.1"
 os_info = { version = "3", default-features = false }
 rand = { workspace = true, default-features = true }
 rfd = { workspace = true }
