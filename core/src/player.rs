@@ -362,6 +362,9 @@ pub struct Player {
 
     frame_rate: f64,
     forced_frame_rate: bool,
+    playback_speed: f64,
+    virtual_clock_base_ms: f64,
+    virtual_clock_anchor: Instant,
     actions_since_timeout_check: u32,
 
     frame_phase: FramePhase,
@@ -531,14 +534,16 @@ impl Player {
     /// that things like rendering also take time. But for now it's good enough.
     fn max_frames_per_tick(&self) -> u32 {
         const MAX_FRAMES_PER_TICK: u32 = 5;
+        let speed_cap = ((MAX_FRAMES_PER_TICK as f64 * self.playback_speed.max(1.0)).ceil() as u32)
+            .clamp(MAX_FRAMES_PER_TICK, 30);
 
         if self.recent_run_frame_timings.is_empty() {
-            5
+            speed_cap
         } else {
             let frame_time = self.frame_time(1000.0);
             let average_run_frame_time = self.recent_run_frame_timings.iter().sum::<f64>()
                 / self.recent_run_frame_timings.len() as f64;
-            ((frame_time / average_run_frame_time) as u32).clamp(1, MAX_FRAMES_PER_TICK)
+            ((frame_time / average_run_frame_time) as u32).clamp(1, speed_cap)
         }
     }
 
@@ -563,12 +568,37 @@ impl Player {
         FloatDuration::from_millis(self.frame_time(1000.0))
     }
 
+    pub fn playback_speed(&self) -> f64 {
+        self.playback_speed
+    }
+
+    pub fn set_playback_speed(&mut self, speed: f64) {
+        let speed = if speed.is_finite() {
+            speed.clamp(0.05, 20.0)
+        } else {
+            1.0
+        };
+        if (self.playback_speed - speed).abs() < f64::EPSILON {
+            return;
+        }
+        let now = Instant::now();
+        let real_elapsed_ms = now.duration_since(self.virtual_clock_anchor).as_secs_f64() * 1000.0;
+        self.virtual_clock_base_ms += real_elapsed_ms * self.playback_speed;
+        self.virtual_clock_anchor = now;
+        self.playback_speed = speed;
+    }
+
+    pub fn effective_frame_rate(&self) -> f64 {
+        self.frame_rate * self.playback_speed
+    }
+
     pub fn tick(&mut self, dt: FloatDuration) {
         if !self.is_playing() {
             return;
         }
 
-        self.frame_accumulator += dt;
+        let scaled_dt = FloatDuration::from_millis(dt.as_millis() * self.playback_speed);
+        self.frame_accumulator += scaled_dt;
         let frame_duration = self.frame_duration();
 
         // Display refresh timestamps jitter by fractions of a millisecond, which would leave the
@@ -576,9 +606,9 @@ impl Player {
         // due within half a tick (at most half a frame) now, so frames advance steadily.
         let early_frame_tolerance = match self.tick_mode {
             TickMode::Scheduling => FloatDuration::ZERO,
-            TickMode::ConstantRate => {
-                FloatDuration::from_millis((dt.min(frame_duration).as_millis() / 2.0).max(0.0))
-            }
+            TickMode::ConstantRate => FloatDuration::from_millis(
+                (scaled_dt.min(frame_duration).as_millis() / 2.0).max(0.0),
+            ),
         };
 
         let max_frames_per_tick = self.max_frames_per_tick();
@@ -626,20 +656,23 @@ impl Player {
         }
 
         // Adjust playback speed for next frame to stay in sync with timeline audio tracks ("stream" sounds).
-        let cur_frame_offset = self.frame_accumulator.as_millis();
-        let audio_skew = self.mutate_with_update_context(|context| {
-            context
-                .audio_manager
-                .audio_skew_time(context.audio, cur_frame_offset)
-        });
-        self.frame_accumulator += FloatDuration::from_secs(audio_skew);
+        // Skip audio skew when a custom playback speed multiplier is active so audio sync doesn't fight it.
+        if (self.playback_speed - 1.0).abs() < 1e-6 {
+            let cur_frame_offset = self.frame_accumulator.as_millis();
+            let audio_skew = self.mutate_with_update_context(|context| {
+                context
+                    .audio_manager
+                    .audio_skew_time(context.audio, cur_frame_offset)
+            });
+            self.frame_accumulator += FloatDuration::from_secs(audio_skew);
+        }
 
         self.update_sockets();
         self.update_net_connections();
         self.update_workers();
-        self.update_timers(dt);
+        self.update_timers(scaled_dt);
         self.update(|context| {
-            StreamManager::tick(context, dt);
+            StreamManager::tick(context, scaled_dt);
         });
         self.audio.tick();
     }
@@ -665,7 +698,8 @@ impl Player {
             time_til_next = time_til_next.min(FloatDuration::from_millis(time_til_next_timer));
         }
 
-        time_til_next.max(FloatDuration::ZERO).to_std()
+        let real_ms = (time_til_next.as_millis() / self.playback_speed).max(0.0);
+        FloatDuration::from_millis(real_ms).to_std()
     }
 
     pub fn is_playing(&self) -> bool {
@@ -2487,6 +2521,9 @@ impl Player {
                 avm2,
                 external_interface,
                 start_time: this.start_time,
+                virtual_clock_base_ms: this.virtual_clock_base_ms,
+                virtual_clock_anchor: this.virtual_clock_anchor,
+                playback_speed: this.playback_speed,
                 update_start: Instant::now(),
                 max_execution_duration: this.max_execution_duration,
                 focus_tracker: stage.focus_tracker(),
@@ -3240,6 +3277,7 @@ impl PlayerBuilder {
         // Instantiate the player.
         let frame_rate = self.frame_rate.unwrap_or(12.0);
         let forced_frame_rate = self.frame_rate.is_some();
+        let start_time = Instant::now();
         let player = Arc::new_cyclic(|self_ref| {
             Mutex::new(Player {
                 // Backends
@@ -3258,6 +3296,9 @@ impl PlayerBuilder {
                 // Timing
                 frame_rate,
                 forced_frame_rate,
+                playback_speed: 1.0,
+                virtual_clock_base_ms: 0.0,
+                virtual_clock_anchor: start_time,
                 frame_phase: Default::default(),
                 #[cfg(feature = "demo120")]
                 motion_epoch: 0,
@@ -3265,7 +3306,7 @@ impl PlayerBuilder {
                 replay: None,
                 frame_accumulator: FloatDuration::ZERO,
                 recent_run_frame_timings: VecDeque::with_capacity(10),
-                start_time: Instant::now(),
+                start_time,
                 time_offset: 0,
                 time_til_next_timer: None,
                 max_execution_duration: self.max_execution_duration,
@@ -3563,5 +3604,36 @@ mod frame_pacing_tests {
                 .chunks(2)
                 .all(|pair| pair == [0, 1])
         );
+    }
+
+    #[test]
+    fn playback_speed_scales_frames_and_next_frame_delay() {
+        let player = PlayerBuilder::new()
+            .with_movie(SwfMovieData::empty(10, None))
+            .with_frame_rate(Some(20.0))
+            .with_tick_mode(TickMode::Scheduling)
+            .with_autoplay(true)
+            .build();
+        let mut player = player.lock().unwrap();
+
+        // At 0.5x (effective 10 fps), a 50ms real tick should not advance a full 50ms frame yet.
+        player.set_playback_speed(0.5);
+        assert_eq!(player.effective_frame_rate(), 10.0);
+        player.recent_run_frame_timings.clear();
+        player.tick(FloatDuration::from_millis(50.0));
+        assert_eq!(player.recent_run_frame_timings.len(), 0);
+        assert_eq!(player.time_til_next_frame(), Duration::from_millis(50));
+
+        // Another 50ms real tick completes the single frame.
+        player.tick(FloatDuration::from_millis(50.0));
+        assert_eq!(player.recent_run_frame_timings.len(), 1);
+
+        // At 5x (effective 100 fps), a 50ms real tick should advance 5 frames.
+        player.set_playback_speed(5.0);
+        assert_eq!(player.effective_frame_rate(), 100.0);
+        player.recent_run_frame_timings.clear();
+        player.tick(FloatDuration::from_millis(50.0));
+        assert_eq!(player.recent_run_frame_timings.len(), 5);
+        assert_eq!(player.time_til_next_frame(), Duration::from_millis(10));
     }
 }

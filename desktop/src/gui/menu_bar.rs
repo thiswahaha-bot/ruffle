@@ -527,6 +527,42 @@ impl MenuBar {
                 dialogs.open_volume_controls();
                 ui.close();
             }
+            ui.separator();
+            ui.add_enabled_ui(player.is_some(), |ui| {
+                let current_speed = player.as_ref().map(|p| p.playback_speed()).unwrap_or(1.0);
+                let speed_label = if (current_speed - 1.0).abs() < 1e-6 {
+                    text(locale, "controls-menu-speed").into_owned()
+                } else {
+                    format!(
+                        "{} (x{})",
+                        text(locale, "controls-menu-speed"),
+                        format_speed(current_speed)
+                    )
+                };
+                ui.menu_button(speed_label, |ui| {
+                    for (label, speed) in [
+                        ("x0.1", 0.1),
+                        ("x0.2", 0.2),
+                        ("x0.5", 0.5),
+                        ("x1", 1.0),
+                        ("x2", 2.0),
+                        ("x5", 5.0),
+                        ("x10", 10.0),
+                    ] {
+                        let clicked = if (current_speed - speed).abs() < 1e-6 {
+                            ui.checkbox(&mut true, label).clicked()
+                        } else {
+                            ui.button(label).clicked()
+                        };
+                        if clicked {
+                            ui.close();
+                            if let Some(player) = player {
+                                player.set_playback_speed(speed);
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -565,5 +601,13 @@ impl MenuBar {
     fn export_bundle(&self, ui: &egui::Ui) {
         let _ = self.event_loop.send_event(RuffleEvent::ExportBundle);
         ui.close();
+    }
+}
+
+fn format_speed(speed: f64) -> String {
+    if (speed - speed.round()).abs() < 1e-6 {
+        format!("{}", speed.round() as i64)
+    } else {
+        format!("{speed:.1}")
     }
 }

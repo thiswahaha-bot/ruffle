@@ -580,7 +580,7 @@ impl MainWindow {
 
     #[cfg(feature = "demo120")]
     fn interpolate(&self, player: &ruffle_core::Player) -> bool {
-        self.demo120 && player.is_playing() && self.target_hz > player.frame_rate() + 0.5
+        self.demo120 && player.is_playing() && self.target_hz > player.effective_frame_rate() + 0.5
     }
 
     fn wants_frame(&self, player: &ruffle_core::Player) -> bool {
@@ -634,12 +634,14 @@ impl MainWindow {
                 self.frame_deadline.mark_interpolated(now, self.target_hz);
             } else {
                 player.render();
-                self.frame_deadline.mark_rendered(now, player.frame_rate());
+                self.frame_deadline
+                    .mark_rendered(now, player.effective_frame_rate().min(120.0));
             }
             #[cfg(not(feature = "demo120"))]
             {
                 player.render();
-                self.frame_deadline.mark_rendered(now, player.frame_rate());
+                self.frame_deadline
+                    .mark_rendered(now, player.effective_frame_rate().min(120.0));
             }
             self.performance.record_render(render_start.elapsed());
             self.rendered_frames = self.rendered_frames.saturating_add(1);
