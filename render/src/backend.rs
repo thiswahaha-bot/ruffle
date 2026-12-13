@@ -83,6 +83,11 @@ pub trait RenderBackend: Any {
         false
     }
 
+    /// Whether optional visual frames can be submitted without increasing GPU backlog.
+    fn can_submit_extra_frame(&self) -> bool {
+        true
+    }
+
     fn submit_frame(
         &mut self,
         clear: swf::Color,

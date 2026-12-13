@@ -53,6 +53,14 @@ impl FrameDeadline {
         self.next_redraw_deadline = Some(now + Self::frame_interval(target_fps));
     }
 
+    #[cfg(feature = "demo120")]
+    pub fn mark_interpolated(&mut self, now: Instant, target_hz: f64) {
+        // Keep the phase across small scheduler delays, but skip missed slots.
+        let period = Duration::from_secs_f64(1.0 / target_hz);
+        let next = self.next_redraw_deadline.unwrap_or(now) + period;
+        self.next_redraw_deadline = Some(if next > now { next } else { now + period });
+    }
+
     /// Allows the next redraw to run immediately (e.g. after resize or expose).
     pub fn force_immediate_redraw(&mut self) {
         self.next_redraw_deadline = None;

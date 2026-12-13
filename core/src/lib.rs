@@ -7,6 +7,8 @@
 
 #[macro_use]
 mod display_object;
+#[cfg(feature = "demo120")]
+mod motion;
 pub use display_object::{StageAlign, StageDisplayState, StageScaleMode};
 
 #[macro_use]

@@ -548,6 +548,14 @@ pub trait TDisplayObjectContainer<'gc>:
                 // Either a normal visible child, or a descendant of a mask object
                 // that we're drawing. The 'visible' flag is ignored for all descendants
                 // of a mask.
+                #[cfg(feature = "demo120")]
+                if clip_depth > 0 {
+                    // A timeline mask and its content must share one parent offset.
+                    let plan = context.motion_sample.take();
+                    child.render(context);
+                    context.motion_sample = plan;
+                    continue;
+                }
                 child.render(context);
             }
         }

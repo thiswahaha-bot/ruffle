@@ -1830,6 +1830,8 @@ pub fn draw<'gc>(
     let mut bitmap_cache_rebuilds_used = 0;
     let mut bitmap_cache_filtered_rebuilds = 0;
     let mut render_context = RenderContext {
+        #[cfg(feature = "demo120")]
+        motion_sample: None,
         renderer: context.renderer,
         commands: CommandList::new(),
         cache_draws: &mut cache_draws,

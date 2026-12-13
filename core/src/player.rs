@@ -376,6 +376,10 @@ pub struct Player {
     /// This is how we support custom SWF framerates
     /// and compensate for small lags by "catching up" (up to MAX_FRAMES_PER_TICK).
     frame_accumulator: FloatDuration,
+    #[cfg(feature = "demo120")]
+    motion_epoch: u64,
+    #[cfg(feature = "demo120")]
+    replay: Option<crate::motion::Replay>,
     recent_run_frame_timings: VecDeque<f64>,
 
     /// Faked time passage for fooling hand-written busy-loop FPS limiters.
@@ -963,6 +967,10 @@ impl Player {
             self.audio.pause();
         }
 
+        #[cfg(feature = "demo120")]
+        if !play_audio && self.replay.take().is_some() {
+            self.needs_render = true;
+        }
         self.run_state = state;
     }
 
@@ -1384,6 +1392,11 @@ impl Player {
             self.mutate_with_update_context(|context| {
                 Self::update_drag(context);
             });
+
+            #[cfg(feature = "demo120")]
+            if self.replay.is_some() && self.enter_arena(|_, root, _| root.drag_object.is_some()) {
+                self.reset_interpolation();
+            }
 
             let is_mouse_moved = prev_mouse_position != self.mouse_position;
 
@@ -2049,6 +2062,11 @@ impl Player {
             return;
         }
 
+        #[cfg(feature = "demo120")]
+        {
+            self.replay = None;
+            self.motion_epoch = self.motion_epoch.wrapping_add(1);
+        }
         self.update(|context| {
             // TODO: Is this order correct?
             run_all_phases_avm2(context);
@@ -2076,11 +2094,59 @@ impl Player {
     /// `scrollRect` changes are applied) and bitmap caches are drawn, but the
     /// frame isn't. This is for frames that nobody looks at, like in tests.
     pub fn render_no_draw(&mut self) {
-        self.render_impl::<false>();
+        self.render_impl::<false>(false);
+    }
+
+    #[cfg(feature = "demo120")]
+    pub fn logical_frames(&self) -> u64 {
+        self.motion_epoch
+    }
+
+    #[cfg(feature = "demo120")]
+    pub fn has_intermediate_frame(&self) -> bool {
+        self.replay.is_some() && self.is_playing() && self.renderer.can_submit_extra_frame()
+    }
+
+    #[cfg(feature = "demo120")]
+    pub fn reset_interpolation(&mut self) {
+        self.replay = None;
+        self.needs_render = true;
+    }
+
+    #[cfg(feature = "demo120")]
+    fn interpolation_alpha(&self) -> f64 {
+        (self.frame_accumulator.as_millis() / self.frame_duration().as_millis().max(0.001))
+            .clamp(0.0, 1.0)
+    }
+
+    #[cfg(feature = "demo120")]
+    pub fn render_interpolated(&mut self) -> bool {
+        if !self.needs_render
+            && let Some(replay) = self.replay.as_ref()
+        {
+            let alpha = self.interpolation_alpha();
+            let commands = replay.sample(alpha);
+            self.renderer
+                .submit_frame(replay.clear, commands, Vec::new());
+            if alpha >= 1.0 {
+                self.replay = None;
+            }
+            return true;
+        }
+        self.render_impl::<true>(true);
+        false
     }
 
     #[instrument(name = "render", level = "debug", skip_all)]
-    fn render_impl<const DRAW_FRAME: bool>(&mut self) {
+    fn render_impl<const DRAW_FRAME: bool>(&mut self, _interpolate: bool) {
+        #[cfg(feature = "demo120")]
+        let mut plan = {
+            // Drop the old handles before deciding whether a BitmapCache is exclusive.
+            self.replay = None;
+            // A pending loadBytes callback only affects its own content.
+            // Bitmap swaps and reparenting reset the affected local histories.
+            _interpolate.then(|| crate::motion::MotionPlan::new(self.motion_epoch))
+        };
         let invalidated = self.enter_arena(|_, gc_root, _| gc_root.stage.invalidated());
 
         if invalidated {
@@ -2099,6 +2165,10 @@ impl Player {
             let mut bitmap_cache_rebuilds_used = 0;
             let mut bitmap_cache_filtered_rebuilds = 0;
             let mut render_context = RenderContext {
+                #[cfg(feature = "demo120")]
+                // A drag can involve arbitrary ancestors. Keep the whole scene
+                // at its authored coordinates until the drag finishes.
+                motion_sample: if gc_root.drag_object.is_none() { plan.as_mut() } else { None },
                 renderer: this.renderer.deref_mut(),
                 commands: CommandList::new(),
                 cache_draws: &mut cache_draws,
@@ -2147,6 +2217,19 @@ impl Player {
         });
 
         if DRAW_FRAME {
+            #[cfg(feature = "demo120")]
+            let commands = if let Some(plan) = plan {
+                match plan.capture(background_color, commands) {
+                    Ok(replay) => {
+                        let commands = replay.sample(self.interpolation_alpha());
+                        self.replay = Some(replay);
+                        commands
+                    }
+                    Err(commands) => commands,
+                }
+            } else {
+                commands
+            };
             self.renderer
                 .submit_frame(background_color, commands, cache_draws);
         } else if !cache_draws.is_empty() {
@@ -3188,6 +3271,10 @@ impl PlayerBuilder {
                 frame_rate,
                 forced_frame_rate,
                 frame_phase: Default::default(),
+                #[cfg(feature = "demo120")]
+                motion_epoch: 0,
+                #[cfg(feature = "demo120")]
+                replay: None,
                 frame_accumulator: FloatDuration::ZERO,
                 recent_run_frame_timings: VecDeque::with_capacity(10),
                 start_time: Instant::now(),
