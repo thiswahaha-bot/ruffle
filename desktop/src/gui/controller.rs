@@ -725,44 +725,6 @@ fn paint_metrics_overlay(ui: &egui::Ui, layout: super::movie::MovieViewLayout, t
     painter.galley(pos, galley, color);
 }
 
-#[cfg(test)]
-mod overlay_tests {
-    use super::*;
-
-    #[test]
-    fn metrics_overlay_draws_without_capturing_input() {
-        let ctx = Context::default();
-        let layout = get_movie_view_layout(false, 640, 480, 1.0, 640, 480);
-        let pos = egui::pos2(12.0, 465.0);
-        let click = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for event in [egui::Event::PointerMoved(pos), click(true), click(false)] {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_max(
-                    egui::Pos2::ZERO,
-                    egui::pos2(640.0, 480.0),
-                )),
-                events: vec![event],
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| paint_metrics_overlay(ui, layout, "FPS 30"));
-            output.textures_delta.clear();
-            assert!(
-                output
-                    .shapes
-                    .iter()
-                    .any(|s| matches!(s.shape, egui::Shape::Text(_)))
-            );
-            assert!(!ctx.egui_wants_pointer_input());
-            assert!(!ctx.egui_wants_keyboard_input());
-        }
-    }
-}
-
 fn default_movie_viewport_size(
     window_size: PhysicalSize<u32>,
     has_menu: bool,
@@ -1009,4 +971,42 @@ fn mmap_system_font(path: &Path) -> anyhow::Result<memmap2::Mmap> {
 
     let mmap = mmap.map_err(|e| anyhow!("Failed to mmap font file at {path:?}: {e}"))?;
     Ok(mmap)
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn metrics_overlay_draws_without_capturing_input() {
+        let ctx = Context::default();
+        let layout = get_movie_view_layout(false, 640, 480, 1.0, 640, 480);
+        let pos = egui::pos2(12.0, 465.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(pos), click(true), click(false)] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_max(
+                    egui::Pos2::ZERO,
+                    egui::pos2(640.0, 480.0),
+                )),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| paint_metrics_overlay(ui, layout, "FPS 30"));
+            output.textures_delta.clear();
+            assert!(
+                output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(s.shape, egui::Shape::Text(_)))
+            );
+            assert!(!ctx.egui_wants_pointer_input());
+            assert!(!ctx.egui_wants_keyboard_input());
+        }
+    }
 }

@@ -2452,7 +2452,7 @@ impl<'gc> MovieClip<'gc> {
     /// frame after the command to unload the MovieClip has been read.
     fn transform_to_unloaded_state(self, context: &mut UpdateContext<'gc>) {
         let old_movie = self.movie();
-        if !SwfMovie::ptr_eq(&old_movie, &context.root_swf) {
+        if !SwfMovie::ptr_eq(&old_movie, context.root_swf) {
             context.library.evict_movie_render_caches(old_movie);
         }
         let movie = if let Some(DisplayObject::MovieClip(parent_mc)) = self.parent() {

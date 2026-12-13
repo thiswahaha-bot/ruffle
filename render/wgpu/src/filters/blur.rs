@@ -292,24 +292,24 @@ impl BlurFilter {
             None
         };
 
-        let mut flop = if active_passes.len() > 2 || (active_passes.len() == 2 && !needs_exact_final)
-        {
-            Some(CommandTarget::new_filter_only(
-                descriptors,
-                texture_pool,
-                wgpu::Extent3d {
-                    width: bucket_w,
-                    height: bucket_h,
-                    depth_or_array_layers: 1,
-                },
-                format,
-                sample_count,
-                RenderTargetMode::FreshWithColor(wgpu::Color::TRANSPARENT),
-                draw_encoder,
-            ))
-        } else {
-            None
-        };
+        let mut flop =
+            if active_passes.len() > 2 || (active_passes.len() == 2 && !needs_exact_final) {
+                Some(CommandTarget::new_filter_only(
+                    descriptors,
+                    texture_pool,
+                    wgpu::Extent3d {
+                        width: bucket_w,
+                        height: bucket_h,
+                        depth_or_array_layers: 1,
+                    },
+                    format,
+                    sample_count,
+                    RenderTargetMode::FreshWithColor(wgpu::Color::TRANSPARENT),
+                    draw_encoder,
+                ))
+            } else {
+                None
+            };
 
         staging_belt
             .write_buffer(draw_encoder, &self.vertex_buffer, 0, self.vertices_size)

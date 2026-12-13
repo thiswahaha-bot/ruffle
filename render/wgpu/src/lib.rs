@@ -38,9 +38,9 @@ pub mod backend;
 mod blend;
 mod buffer_builder;
 mod buffer_pool;
-mod command_encoder;
 #[cfg(feature = "clap")]
 pub mod clap;
+mod command_encoder;
 pub mod descriptors;
 mod filters;
 mod layouts;

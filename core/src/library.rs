@@ -942,15 +942,12 @@ impl<'gc> Library<'gc> {
             stats.movie_swf_bytes = stats
                 .movie_swf_bytes
                 .saturating_add(movie.data().len() as u64);
-            stats.movie_characters = stats
-                .movie_characters
-                .saturating_add(lib.characters.len());
+            stats.movie_characters = stats.movie_characters.saturating_add(lib.characters.len());
             for character in lib.characters.values() {
                 match character {
                     Character::Bitmap(bitmap) => {
                         if bitmap.has_cached_handle() {
-                            stats.live_bitmap_handles =
-                                stats.live_bitmap_handles.saturating_add(1);
+                            stats.live_bitmap_handles = stats.live_bitmap_handles.saturating_add(1);
                         }
                     }
                     Character::Graphic(graphic) => {
@@ -1037,22 +1034,20 @@ impl<'gc> Library<'gc> {
             return;
         }
 
-        let (swf_font_budget, swf_glyph_budget, swf_evict_budget) = match (
-            swf_glyph_idle_ms.is_some(),
-            font_face_idle_ms.is_some(),
-        ) {
-            (true, true) => (
-                MAX_GLYPH_SWEEP_FONTS_PER_FRAME / 2,
-                MAX_GLYPH_SWEEP_GLYPHS_PER_FRAME / 2,
-                MAX_GLYPH_SWEEP_EVICTIONS_PER_FRAME / 2,
-            ),
-            (true, false) => (
-                MAX_GLYPH_SWEEP_FONTS_PER_FRAME,
-                MAX_GLYPH_SWEEP_GLYPHS_PER_FRAME,
-                MAX_GLYPH_SWEEP_EVICTIONS_PER_FRAME,
-            ),
-            (false, _) => (0, 0, 0),
-        };
+        let (swf_font_budget, swf_glyph_budget, swf_evict_budget) =
+            match (swf_glyph_idle_ms.is_some(), font_face_idle_ms.is_some()) {
+                (true, true) => (
+                    MAX_GLYPH_SWEEP_FONTS_PER_FRAME / 2,
+                    MAX_GLYPH_SWEEP_GLYPHS_PER_FRAME / 2,
+                    MAX_GLYPH_SWEEP_EVICTIONS_PER_FRAME / 2,
+                ),
+                (true, false) => (
+                    MAX_GLYPH_SWEEP_FONTS_PER_FRAME,
+                    MAX_GLYPH_SWEEP_GLYPHS_PER_FRAME,
+                    MAX_GLYPH_SWEEP_EVICTIONS_PER_FRAME,
+                ),
+                (false, _) => (0, 0, 0),
+            };
 
         let mut used_fonts = 0usize;
         let mut used_glyphs = 0usize;
@@ -1104,8 +1099,8 @@ impl<'gc> Library<'gc> {
 }
 
 #[expect(clippy::too_many_arguments)]
-fn sweep_font_list_bounded<'gc>(
-    fonts: &[Font<'gc>],
+fn sweep_font_list_bounded(
+    fonts: &[Font<'_>],
     is_font_face: bool,
     now_ms: u64,
     idle_ms: u64,
@@ -1123,9 +1118,7 @@ fn sweep_font_list_bounded<'gc>(
     let mut evicted_total = 0usize;
     let font_limit = max_fonts.min(fonts.len());
 
-    while fonts_visited < font_limit
-        && glyphs_scanned < max_glyphs
-        && evicted_total < max_evictions
+    while fonts_visited < font_limit && glyphs_scanned < max_glyphs && evicted_total < max_evictions
     {
         let idx = *font_cursor % fonts.len();
         let font = fonts[idx];

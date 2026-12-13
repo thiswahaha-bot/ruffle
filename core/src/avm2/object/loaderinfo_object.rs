@@ -302,7 +302,7 @@ impl<'gc> LoaderInfoObject<'gc> {
         // Capture any loaded child SWF before replacing the loader stream so we
         // can immediately release its GPU render caches (bitmaps, shape meshes, glyphs).
         let unloaded_movie = match self.0.loaded_stream.get() {
-            LoaderStream::Swf(swf, _) if !SwfMovie::ptr_eq(&swf, &context.root_swf) => Some(swf),
+            LoaderStream::Swf(swf, _) if !SwfMovie::ptr_eq(&swf, context.root_swf) => Some(swf),
             _ => None,
         };
 

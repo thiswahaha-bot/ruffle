@@ -67,6 +67,12 @@ mod imp {
         }
     }
 
+    impl Default for ProcessDiagnosticsSampler {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     struct ProcessMemory {
         working_set_bytes: u64,
         peak_working_set_bytes: u64,
@@ -157,7 +163,7 @@ mod imp {
         pub cpu_percent: Option<f64>,
     }
 
-    #[derive(Debug)]
+    #[derive(Debug, Default)]
     pub struct ProcessDiagnosticsSampler;
 
     impl ProcessDiagnosticsSampler {
