@@ -1,8 +1,7 @@
 use crate::buffer_builder::BufferBuilder;
 use crate::buffer_pool::{
-    BufferPool, DEFAULT_EMPTY_LARGE_TEXTURE_IDLE_FRAMES, DEFAULT_SMALL_TEXTURE_IDLE_FRAMES,
-    TexturePool, default_empty_texture_pool_budget, default_offscreen_pool_budget,
-    default_texture_pool_budget,
+    BufferPool, DEFAULT_EMPTY_LARGE_TEXTURE_IDLE_MS, DEFAULT_SMALL_TEXTURE_IDLE_MS, TexturePool,
+    default_empty_texture_pool_budget, default_offscreen_pool_budget, default_texture_pool_budget,
 };
 use crate::command_encoder::flush_encoder_and_belt;
 use crate::context3d::WgpuContext3D;
@@ -503,7 +502,9 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
     /// Sets the soft-filter blur downscale percentage (`50`, `75`, or `100`)
     /// used by `GlowFilter` and `DropShadowFilter`, returning the normalized value.
     pub fn set_soft_filter_scale(&self, percent: u8) -> u8 {
-        self.descriptors.filters.set_soft_filter_scale_percent(percent)
+        self.descriptors
+            .filters
+            .set_soft_filter_scale_percent(percent)
     }
 
     pub fn soft_filter_scale(&self) -> u8 {
@@ -918,27 +919,31 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             .resolve_queries(&mut self.active_frame.command_encoder);
         self.active_frame.staging_belt.finish();
 
-        let submission = self
-            .active_frame
-            .submit_for_target(&self.descriptors, &self.target, frame_output);
-        // Bound GPU work to at most 2 frames in flight so dropped transient
-        // textures from burst frames retire promptly instead of piling up
-        // hundreds of MiB inside wgpu's deferred-destruction queue.
+        let submission =
+            self.active_frame
+                .submit_for_target(&self.descriptors, &self.target, frame_output);
+        // Apply bounded backpressure. If the wait times out, keep the oldest
+        // fence and the newest two; queue order covers all intermediate work.
         self.in_flight_submissions.push_back(submission);
-        if self.in_flight_submissions.len() > 2
-            && let Some(oldest) = self.in_flight_submissions.pop_front()
-        {
-            let _ = self.descriptors.device.poll(wgpu::PollType::Wait {
-                submission_index: Some(oldest),
+        if self.in_flight_submissions.len() > 2 {
+            let oldest = self.in_flight_submissions.front().cloned();
+            let result = self.descriptors.device.poll(wgpu::PollType::Wait {
+                submission_index: oldest,
                 timeout: Some(Duration::from_millis(8)),
             });
+            if self.in_flight_submissions.len() > 3 {
+                self.in_flight_submissions.remove(1);
+            }
+            if !matches!(result, Err(wgpu::PollError::Timeout)) {
+                self.in_flight_submissions.pop_front();
+            }
         } else {
             let _ = self.descriptors.device.poll(wgpu::PollType::Poll);
         }
         self.offscreen_texture_pool.end_frame();
         self.empty_texture_pool.end_frame_with_ttls(
-            DEFAULT_SMALL_TEXTURE_IDLE_FRAMES,
-            DEFAULT_EMPTY_LARGE_TEXTURE_IDLE_FRAMES,
+            DEFAULT_SMALL_TEXTURE_IDLE_MS,
+            DEFAULT_EMPTY_LARGE_TEXTURE_IDLE_MS,
         );
         self.texture_pool.end_frame();
         self.profiler
