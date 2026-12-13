@@ -2160,6 +2160,7 @@ impl Player {
 
         let (cache_draws, commands) = self.enter_arena_mut(|gc_context, gc_root, this| {
             let stage = gc_root.stage;
+            gc_root.library.filter_stamp_cache_mut().begin_frame();
 
             let mut cache_draws = vec![];
             let mut bitmap_cache_rebuilds_used = 0;
