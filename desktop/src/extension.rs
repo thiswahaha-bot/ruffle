@@ -82,6 +82,22 @@ pub trait DesktopExtension: 'static {
         AppBranding::default()
     }
 
+    /// Optional custom window icon; falls back to Ruffle's default icon when `None`.
+    fn window_icon(&self) -> Option<winit::window::Icon> {
+        None
+    }
+
+    /// Optional custom window title for an opened movie; falls back to
+    /// `"{app_name} - {content_name}"` when `None`.
+    fn window_title(
+        &self,
+        _movie_url: &Url,
+        _content_name: &str,
+        _custom_title: Option<&str>,
+    ) -> Option<String> {
+        None
+    }
+
     /// Optional extra key=value fields appended to `--diagnostics` process metrics.
     fn extra_process_metrics(&self) -> Option<String> {
         None
@@ -103,8 +119,14 @@ pub trait DesktopExtension: 'static {
     /// Extra items rendered at the top of the File menu.
     fn file_menu_top_items(&mut self, _ctx: &ExtensionMenuContext<'_>, _ui: &mut egui::Ui) {}
 
+    /// Extra items rendered at the bottom of the View menu.
+    fn view_menu_items(&mut self, _ctx: &ExtensionMenuContext<'_>, _ui: &mut egui::Ui) {}
+
     /// Extra items rendered at the bottom of the Debug menu.
     fn debug_menu_items(&mut self, _ctx: &ExtensionMenuContext<'_>, _ui: &mut egui::Ui) {}
+
+    /// Extra items rendered at the bottom of the Help menu (below About Ruffle).
+    fn help_menu_items(&mut self, _ctx: &ExtensionMenuContext<'_>, _ui: &mut egui::Ui) {}
 
     /// Extra top-level menus or buttons rendered after Help on the menu bar.
     fn extra_menu_bar_items(&mut self, _ctx: &ExtensionMenuContext<'_>, _ui: &mut egui::Ui) {}
