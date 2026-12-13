@@ -218,6 +218,8 @@ impl MenuBar {
                         dialogs.open_about_screen();
                         ui.close();
                     }
+                    let ctx = self.menu_context(locale, player.is_some());
+                    self.extension.borrow_mut().help_menu_items(&ctx, ui);
                 });
                 let ctx = self.menu_context(locale, player.is_some());
                 self.extension.borrow_mut().extra_menu_bar_items(&ctx, ui);
@@ -474,6 +476,8 @@ impl MenuBar {
                     }
                 });
             });
+            let ctx = self.menu_context(locale, player.is_some());
+            self.extension.borrow_mut().view_menu_items(&ctx, ui);
         });
     }
 

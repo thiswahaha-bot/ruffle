@@ -678,10 +678,13 @@ impl MainWindow {
     }
 
     fn update_diagnostics_if_due(&mut self) {
+        let show_metrics = self.show_metrics_overlay();
+        if !show_metrics && self.gui.clear_metrics_overlay() {
+            self.gui.window().request_redraw();
+        }
         if self.last_diagnostics_sample.elapsed() < Duration::from_secs(1) {
             return;
         }
-        let show_metrics = self.show_metrics_overlay();
         if !show_metrics && !self.diagnostics_enabled {
             return;
         }
@@ -853,9 +856,10 @@ impl ApplicationHandler<RuffleEvent> for App {
 
         if cause == StartCause::Init {
             let movie_url = self.preferences.cli.movie_url.clone();
-            let icon_bytes = include_bytes!("../assets/favicon-32.rgba");
-            let icon =
-                Icon::from_rgba(icon_bytes.to_vec(), 32, 32).expect("App icon should be correct");
+            let icon = self.extension.borrow().window_icon().unwrap_or_else(|| {
+                let icon_bytes = include_bytes!("../assets/favicon-32.rgba");
+                Icon::from_rgba(icon_bytes.to_vec(), 32, 32).expect("App icon should be correct")
+            });
 
             let no_gui = self.preferences.cli.no_gui;
             let min_window_size = if no_gui {

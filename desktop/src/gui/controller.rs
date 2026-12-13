@@ -417,6 +417,15 @@ impl GuiController {
         self.metrics_overlay_text = text;
     }
 
+    pub fn clear_metrics_overlay(&mut self) -> bool {
+        if self.metrics_overlay_text.is_empty() {
+            false
+        } else {
+            self.metrics_overlay_text.clear();
+            true
+        }
+    }
+
     #[cfg(feature = "demo120")]
     pub fn append_metrics_overlay_line(&mut self, line: &str) {
         if !self.metrics_overlay_text.is_empty() {

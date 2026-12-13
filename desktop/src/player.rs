@@ -372,12 +372,18 @@ impl ActivePlayer {
             .with_avm2_dse_enabled(opt.avm2_dse_enabled);
         let player = builder.build();
 
-        let app_name = extension.borrow().branding().app_name;
-        window.set_title(&window_title(
-            app_name,
-            &readable_name,
-            opt.custom_title.as_deref(),
-        ));
+        let title = {
+            let ext = extension.borrow();
+            ext.window_title(&movie_url, &readable_name, opt.custom_title.as_deref())
+                .unwrap_or_else(|| {
+                    window_title(
+                        ext.branding().app_name,
+                        &readable_name,
+                        opt.custom_title.as_deref(),
+                    )
+                })
+        };
+        window.set_title(&title);
 
         SWF_INFO.with(|i| *i.borrow_mut() = Some(readable_name));
 
