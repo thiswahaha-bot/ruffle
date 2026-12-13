@@ -89,9 +89,7 @@ use self::loader_display::LoaderDisplayWeak;
 /// Flash isn't very good at always recognising when it should be invalidated,
 /// and there's cases such as changing the blend mode which don't always trigger it.
 ///
-const STAMP_BUCKET_LADDER: [u32; 11] = [
-    32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536,
-];
+const STAMP_BUCKET_LADDER: [u32; 11] = [32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536];
 
 /// Quantizes a `BitmapCache` texture dimension onto an 11-step reuse ladder
 /// (up to 1536, then 256-aligned, capped at 8190) so dynamically resizing /
@@ -355,6 +353,8 @@ pub struct DisplayObjectBase<'gc> {
 
     // The transform of this display object.
     // (Split into several fields for easier access)
+    #[cfg(feature = "demo120")]
+    motion: crate::motion::History,
     matrix: Cell<Matrix>,
     color_transform: Cell<ColorTransform>,
     perspective_projection: Cell<Option<PerspectiveProjection>>,
@@ -416,6 +416,8 @@ struct DisplayObjectBaseMut {
     /// If this Display Object should cacheAsBitmap - and if so, the cache itself.
     /// None means not cached, Some means cached.
     cache: Option<BitmapCache>,
+    #[cfg(feature = "demo120")]
+    scroll_motion: Option<Box<crate::motion::History>>,
 }
 
 impl Default for DisplayObjectBase<'_> {
@@ -425,6 +427,8 @@ impl Default for DisplayObjectBase<'_> {
                 filters: Default::default(),
                 blend_shader: None,
                 cache: None,
+                #[cfg(feature = "demo120")]
+                scroll_motion: None,
             }),
             parent: Default::default(),
             place_frame: Default::default(),
@@ -432,6 +436,8 @@ impl Default for DisplayObjectBase<'_> {
             ratio: Default::default(),
             name: Lock::new(None),
             clip_depth: Default::default(),
+            #[cfg(feature = "demo120")]
+            motion: Default::default(),
             matrix: Default::default(),
             color_transform: Default::default(),
             perspective_projection: Default::default(),
@@ -504,8 +510,19 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.matrix.get()
     }
 
-    pub fn set_matrix(&self, matrix: Matrix) {
+    fn write_matrix(&self, matrix: Matrix) {
+        #[cfg(feature = "demo120")]
+        {
+            let old = self.matrix.get();
+            if (old.a, old.b, old.c, old.d) != (matrix.a, matrix.b, matrix.c, matrix.d) {
+                crate::motion::reset(&self.motion);
+            }
+        }
         self.matrix.set(matrix);
+    }
+
+    pub fn set_matrix(&self, matrix: Matrix) {
+        self.write_matrix(matrix);
         self.set_scale_rotation_cached(false);
     }
 
@@ -537,7 +554,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         let changed = matrix.tx != x;
         matrix.tx = x;
-        self.matrix.set(matrix);
+        self.write_matrix(matrix);
         self.set_transformed_by_script(true);
         changed
     }
@@ -550,7 +567,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         let changed = matrix.ty != y;
         matrix.ty = y;
-        self.matrix.set(matrix);
+        self.write_matrix(matrix);
         self.set_transformed_by_script(true);
         changed
     }
@@ -638,7 +655,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         matrix.b = (scale_x * sin_x) as f32;
         matrix.c = (scale_y * -sin_y) as f32;
         matrix.d = (scale_y * cos_y) as f32;
-        self.matrix.set(matrix);
+        self.write_matrix(matrix);
 
         changed
     }
@@ -673,7 +690,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         matrix.a = (cos * value.unit()) as f32;
         matrix.b = (sin * value.unit()) as f32;
-        self.matrix.set(matrix);
+        self.write_matrix(matrix);
 
         changed
     }
@@ -709,7 +726,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         matrix.c = (-sin * value.unit()) as f32;
         matrix.d = (cos * value.unit()) as f32;
-        self.matrix.set(matrix);
+        self.write_matrix(matrix);
 
         changed
     }
@@ -766,6 +783,11 @@ impl<'gc> DisplayObjectBase<'gc> {
     /// You should almost always use `DisplayObject.set_parent` instead, which
     /// properly handles 'orphan' movie clips
     fn set_parent_ignoring_orphan_list(this: &Write<Self>, parent: Option<DisplayObject<'gc>>) {
+        #[cfg(feature = "demo120")]
+        if !DisplayObject::option_ptr_eq(this.parent.get(), parent) {
+            crate::motion::reset(&this.motion);
+            this.cell.borrow_mut().scroll_motion = None;
+        }
         unlock!(this, Self, parent).set(parent)
     }
 
@@ -820,6 +842,11 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     fn set_visible(&self, value: bool) -> bool {
         let changed = self.visible() != value;
+        #[cfg(feature = "demo120")]
+        if changed {
+            crate::motion::reset(&self.motion);
+            self.cell.borrow_mut().scroll_motion = None;
+        }
         self.set_flag(DisplayObjectFlags::VISIBLE, value);
         changed
     }
@@ -1383,6 +1410,43 @@ mod tests {
     }
 }
 
+#[cfg(feature = "demo120")]
+fn translation_origin(previous: Matrix, current: Matrix) -> Option<Matrix> {
+    let dx = current.tx.get().abs_diff(previous.tx.get());
+    let dy = current.ty.get().abs_diff(previous.ty.get());
+    (dx.max(dy) <= 96 * 20
+        && dx.max(dy) > 0
+        && (previous.a, previous.b, previous.c, previous.d)
+            == (current.a, current.b, current.c, current.d))
+        .then_some(previous)
+}
+
+#[cfg(all(test, feature = "demo120"))]
+#[test]
+fn demo_interpolates_translation_and_snaps_large_jumps() {
+    let start = Matrix::IDENTITY;
+    let end = Matrix {
+        tx: Twips::from_pixels(10.0),
+        ..start
+    };
+    let mut plan = crate::motion::MotionPlan::new(1);
+    let mut commands = CommandList::new();
+    commands.draw_rect(Color::BLACK, end);
+    let origin = translation_origin(start, end).unwrap();
+    plan.add(0..1, origin.tx - end.tx, origin.ty - end.ty);
+    let replay = plan.capture(Color::BLACK, commands).unwrap();
+    let ruffle_render::commands::Command::DrawRect { matrix, .. } = replay.sample(0.5).commands[0]
+    else {
+        unreachable!()
+    };
+    assert_eq!(matrix.tx, Twips::from_pixels(5.0));
+    let jump = Matrix {
+        tx: Twips::from_pixels(100.0),
+        ..start
+    };
+    assert_eq!(translation_origin(start, jump), None);
+}
+
 pub fn render_base<'gc>(
     this: DisplayObject<'gc>,
     context: &mut RenderContext<'_, 'gc>,
@@ -1393,12 +1457,57 @@ pub fn render_base<'gc>(
         return;
     }
 
+    let blend_mode = this.blend_mode();
+    #[cfg(feature = "demo120")]
+    let mut group = None;
+    #[cfg(feature = "demo120")]
+    let mut suspended = None;
+    #[cfg(feature = "demo120")]
+    if let Some(plan) = context.motion_sample.as_deref() {
+        let base = this.base();
+        let current = base.matrix();
+        let previous = crate::motion::sample(&base.motion, plan.epoch, current);
+        // Nested translations are relative to the parent, already converted
+        // to device space. Keep sampling children while a camera moves.
+        let protected = !options.apply_transform || !options.apply_matrix
+            || matches!(this.get_render_mask(), RenderMask::Alpha(_)) || this.maskee().is_some()
+            || this.clip_depth() != 0 || context.commands.drawing_mask()
+            || this.scaling_grid().is_valid()
+            || this.as_avm1_button().is_some() || this.as_avm2_button().is_some()
+            // Stage and root have a default projection even for 2D movies.
+            || (!this.is_root() && base.perspective_projection().is_some()) || base.z() != 0.0;
+        // A fixed viewport masks its contents, not their motion. Keep the
+        // stencil at its authored position and allow children inside it to move.
+        if !protected
+            && this.masker().is_none()
+            && this.scroll_rect().is_none()
+            && let Some(origin) = translation_origin(previous, current)
+        {
+            let parent = context.transform_stack.transform().matrix;
+            let (before, after) = (parent * origin, parent * current);
+            if before
+                .tx
+                .get()
+                .abs_diff(after.tx.get())
+                .max(before.ty.get().abs_diff(after.ty.get()))
+                <= 96 * 20
+            {
+                group = Some((
+                    context.commands.commands.len(),
+                    before.tx - after.tx,
+                    before.ty - after.ty,
+                ));
+            }
+        }
+        if protected || blend_mode != ExtendedBlendMode::Normal {
+            suspended = context.motion_sample.take();
+        }
+    }
     if options.apply_transform {
         let transform = this.base().transform(options.apply_matrix);
         context.transform_stack.push(&transform);
     }
 
-    let blend_mode = this.blend_mode();
     let original_commands = if blend_mode != ExtendedBlendMode::Normal {
         Some(std::mem::take(&mut context.commands))
     } else {
@@ -1419,14 +1528,8 @@ pub fn render_base<'gc>(
         filters.retain(|f| !f.impotent());
 
         // For dirty filtered objects, check FilterStampCache before allocating a fresh GPU texture.
-        let mut deferred_filtered_rebuild: Option<(
-            u32,
-            u32,
-            u32,
-            u32,
-            Point<i32>,
-            Vec<Filter>,
-        )> = None;
+        let mut deferred_filtered_rebuild: Option<(u32, u32, u32, u32, Point<i32>, Vec<Filter>)> =
+            None;
 
         if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
             let width = bounds.width().to_pixels().ceil().max(0.0);
@@ -1523,10 +1626,10 @@ pub fn render_base<'gc>(
         if let Some((width, height, actual_width, actual_height, draw_offset, filters)) =
             deferred_filtered_rebuild
         {
-            let offset_x = bounds.x_min - base_transform.matrix.tx
-                + Twips::from_pixels_i32(draw_offset.x);
-            let offset_y = bounds.y_min - base_transform.matrix.ty
-                + Twips::from_pixels_i32(draw_offset.y);
+            let offset_x =
+                bounds.x_min - base_transform.matrix.tx + Twips::from_pixels_i32(draw_offset.x);
+            let offset_y =
+                bounds.y_min - base_transform.matrix.ty + Twips::from_pixels_i32(draw_offset.y);
 
             let mut transform_stack = TransformStack::new();
             transform_stack.push(&Transform {
@@ -1540,6 +1643,8 @@ pub fn render_base<'gc>(
                 tz: Default::default(),
             });
             let mut offscreen_context = RenderContext {
+                #[cfg(feature = "demo120")]
+                motion_sample: None,
                 renderer: context.renderer,
                 commands: CommandList::new(),
                 cache_draws: context.cache_draws,
@@ -1564,9 +1669,12 @@ pub fn render_base<'gc>(
                 &offscreen_context.commands,
                 &filters,
             );
-            let stamp_lookup = stamp_key_and_deps
-                .as_ref()
-                .map(|(key, _)| offscreen_context.library.filter_stamp_cache_mut().lookup(*key));
+            let stamp_lookup = stamp_key_and_deps.as_ref().map(|(key, _)| {
+                offscreen_context
+                    .library
+                    .filter_stamp_cache_mut()
+                    .lookup(*key)
+            });
 
             match stamp_lookup {
                 Some(StampLookup::Hit(cached_bitmap)) => {
@@ -1674,6 +1782,8 @@ pub fn render_base<'gc>(
                 tz: Default::default(),
             });
             let mut offscreen_context = RenderContext {
+                #[cfg(feature = "demo120")]
+                motion_sample: None,
                 renderer: context.renderer,
                 commands: CommandList::new(),
                 cache_draws: context.cache_draws,
@@ -1709,8 +1819,8 @@ pub fn render_base<'gc>(
                 // Avoid bilinear bleed from unused padding pixels inside bucketed textures.
                 // Since BitmapCache blits 1:1 with PixelSnapping::Always, nearest sampling
                 // is pixel-identical inside the logical subregion.
-                let smoothing = logical_w == cache_info.bitmap.width
-                    && logical_h == cache_info.bitmap.height;
+                let smoothing =
+                    logical_w == cache_info.bitmap.width && logical_h == cache_info.bitmap.height;
                 context.commands.render_bitmap(
                     cache_info.bitmap.handle,
                     Transform {
@@ -1773,6 +1883,16 @@ pub fn render_base<'gc>(
 
     if options.apply_transform {
         context.transform_stack.pop();
+    }
+    #[cfg(feature = "demo120")]
+    if let Some(plan) = suspended {
+        context.motion_sample = Some(plan);
+    }
+    #[cfg(feature = "demo120")]
+    if let Some((start, dx, dy)) = group
+        && let Some(plan) = context.motion_sample.as_deref_mut()
+    {
+        plan.add(start..context.commands.commands.len(), dx, dy);
     }
 }
 
@@ -1847,6 +1967,35 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
         context.commands.activate_mask();
     }
 
+    // A scrolling viewport has a fixed clip and a moving content range.
+    // Capture only the content, between activate_mask and deactivate_mask.
+    #[cfg(feature = "demo120")]
+    let scroll = if let Some(plan) = context.motion_sample.as_deref()
+        && let Some(rect) = this.scroll_rect()
+        && matches!(mask, RenderMask::None)
+    {
+        let base = this.base();
+        let mut data = base.cell.borrow_mut();
+        let current = Matrix::translate(-rect.x_min, -rect.y_min);
+        let previous = crate::motion::sample(
+            data.scroll_motion.get_or_insert_with(Default::default),
+            plan.epoch,
+            current,
+        );
+        translation_origin(previous, current).and_then(|origin| {
+            let matrix = context.transform_stack.transform().matrix;
+            let delta = matrix * Matrix::translate(origin.tx - current.tx, origin.ty - current.ty);
+            translation_origin(delta, matrix).map(|_| {
+                (
+                    context.commands.commands.len(),
+                    delta.tx - matrix.tx,
+                    delta.ty - matrix.ty,
+                )
+            })
+        })
+    } else {
+        None
+    };
     if let RenderMask::Alpha(m) = mask {
         let original_commands = std::mem::take(&mut context.commands);
 
@@ -1870,6 +2019,13 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
             .render_alpha_mask(maskee_commands, mask_commands);
     } else {
         draw(context);
+    }
+
+    #[cfg(feature = "demo120")]
+    if let Some((start, dx, dy)) = scroll
+        && let Some(plan) = context.motion_sample.as_deref_mut()
+    {
+        plan.add(start..context.commands.commands.len(), dx, dy);
     }
 
     if let Some(rect_mat) = scroll_rect_matrix {
@@ -3115,8 +3271,14 @@ pub trait TDisplayObject<'gc>:
     fn pre_render(self, _context: &mut RenderContext<'_, 'gc>) {
         let this = self.base();
         this.clear_invalidate_flag();
-        this.scroll_rect
-            .set(this.has_scroll_rect().then(|| this.next_scroll_rect.get()));
+        let rect = this.has_scroll_rect().then(|| this.next_scroll_rect.get());
+        #[cfg(feature = "demo120")]
+        if this.scroll_rect.get().map(|r| (r.width(), r.height()))
+            != rect.map(|r| (r.width(), r.height()))
+        {
+            this.cell.borrow_mut().scroll_motion = None;
+        }
+        this.scroll_rect.set(rect);
     }
 
     fn render_self(self, _context: &mut RenderContext<'_, 'gc>) {}

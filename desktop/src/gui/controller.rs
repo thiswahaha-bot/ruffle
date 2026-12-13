@@ -417,7 +417,16 @@ impl GuiController {
         self.metrics_overlay_text = text;
     }
 
-    pub fn render(&mut self, mut player: Option<MutexGuard<Player>>) {
+    #[cfg(feature = "demo120")]
+    pub fn append_metrics_overlay_line(&mut self, line: &str) {
+        if !self.metrics_overlay_text.is_empty() {
+            self.metrics_overlay_text.push('\n');
+        }
+        self.metrics_overlay_text.push_str(line);
+    }
+
+    /// True only when a surface texture was submitted for presentation.
+    pub fn render(&mut self, mut player: Option<MutexGuard<Player>>) -> bool {
         let surface_texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(surface_texture) => surface_texture,
             wgpu::CurrentSurfaceTexture::Suboptimal(surface_texture) => {
@@ -439,13 +448,13 @@ impl GuiController {
                 // Testing on Vulkan shows that reconfiguring the surface works in that case.
                 tracing::warn!("Surface became unavailable: {:?}, reconfiguring", state);
                 self.reconfigure_surface();
-                return;
+                return false;
             }
             wgpu::CurrentSurfaceTexture::Timeout => {
                 // Acquiring the frame took too long (a full second, as of wgpu 29).
                 // The best thing we can do is skip a frame and wait.
                 tracing::warn!("Surface acquisition timed out, skipping a frame");
-                return;
+                return false;
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
                 // The window is occluded (e.g. minimized or fully covered by
@@ -456,7 +465,7 @@ impl GuiController {
                 // Unlike `Timeout`, this returns immediately, so it would repeat
                 // at the movie's frame rate: keep it quiet, it's not an error.
                 tracing::trace!("Surface is occluded, skipping a frame");
-                return;
+                return false;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 // Generic error, not much we can do.
@@ -624,6 +633,7 @@ impl GuiController {
         tracing_tracy::client::frame_mark();
         #[cfg(feature = "tracy_images")]
         self.tracy_frame_captures.finish_frame();
+        true
     }
 
     pub fn show_context_menu(

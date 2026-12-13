@@ -742,6 +742,10 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         ShapeHandle(Arc::new(mesh))
     }
 
+    fn can_submit_extra_frame(&self) -> bool {
+        self.in_flight_submissions.len() <= 2
+    }
+
     #[instrument(level = "debug", skip_all)]
     fn submit_frame(
         &mut self,

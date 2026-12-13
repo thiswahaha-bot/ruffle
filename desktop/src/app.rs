@@ -52,7 +52,21 @@ struct MainWindow {
     loaded: LoadingState,
     time: Instant,
     next_frame_time: Option<Instant>,
+    #[cfg(feature = "demo120")]
+    demo120: bool,
+    #[cfg(feature = "demo120")]
+    target_hz: f64,
+    #[cfg(feature = "demo120")]
+    rate_limit: Option<u32>,
+    #[cfg(feature = "demo120")]
+    logic_frames: u64,
+    #[cfg(feature = "demo120")]
+    extra_frames: u64,
+    #[cfg(feature = "demo120")]
+    presents: u64,
     frame_deadline: FrameDeadline,
+    #[cfg(feature = "demo120")]
+    moving_frames: u64,
     performance: PerformanceTracker,
     event_loop_proxy: EventLoopProxy<RuffleEvent>,
     process_diagnostics: ProcessDiagnosticsSampler,
@@ -72,7 +86,11 @@ impl MainWindow {
             // refuses to reconfigure it to a zero size.
             if !self.minimized && !self.occluded {
                 let gui_start = Instant::now();
-                self.gui.render(self.player.get());
+                let _presented = self.gui.render(self.player.get());
+                #[cfg(feature = "demo120")]
+                if _presented {
+                    self.presents += 1;
+                }
                 self.performance.record_gui(gui_start.elapsed());
             }
 
@@ -81,6 +99,15 @@ impl MainWindow {
             return;
         }
 
+        #[cfg(feature = "demo120")]
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Resized(_)
+        ) {
+            self.target_hz = Self::monitor_target(self.gui.window(), self.rate_limit);
+        }
         let is_resize = matches!(event, WindowEvent::Resized(_));
         if self.gui.handle_event(&event) && !is_resize {
             // Event consumed by GUI.
@@ -226,6 +253,30 @@ impl MainWindow {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if self.gui.is_context_menu_visible() {
+                    return;
+                }
+
+                #[cfg(feature = "demo120")]
+                if matches!(event.logical_key, Key::Named(NamedKey::F8 | NamedKey::F9)) {
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        if event.logical_key == Key::Named(NamedKey::F8) {
+                            self.demo120 = !self.demo120;
+                        } else {
+                            self.rate_limit = match self.rate_limit {
+                                None => Some(120),
+                                Some(120) => Some(90),
+                                Some(90) => Some(60),
+                                _ => None,
+                            };
+                            self.demo120 = true;
+                            self.target_hz =
+                                Self::monitor_target(self.gui.window(), self.rate_limit);
+                        }
+                        if let Some(mut player) = self.player.get() {
+                            player.reset_interpolation();
+                        }
+                        self.frame_deadline.force_immediate_redraw();
+                    }
                     return;
                 }
 
@@ -480,7 +531,13 @@ impl MainWindow {
                 self.host_ticks = self.host_ticks.saturating_add(1);
                 self.next_frame_time = self.player.get().map(|mut player| {
                     let tick_start = Instant::now();
+                    #[cfg(feature = "demo120")]
+                    let before = player.logical_frames();
                     player.tick(dt);
+                    #[cfg(feature = "demo120")]
+                    {
+                        self.logic_frames += player.logical_frames().wrapping_sub(before);
+                    }
                     self.performance.record_tick(tick_start.elapsed());
                     new_time + player.time_til_next_frame()
                 });
@@ -497,7 +554,12 @@ impl MainWindow {
         self.flush_mouse_move();
         let handled = self.player.handle_event(event);
 
-        // Handling an event may have made the movie need rendering (on demand).
+        // Interpolation uses the accumulator updated in about_to_wait. Don't
+        // submit an old sample just before the tick when input is frequent.
+        #[cfg(feature = "demo120")]
+        if self.demo120 {
+            return handled;
+        }
         self.render_movie_if_needed();
         handled
     }
@@ -509,32 +571,78 @@ impl MainWindow {
 
         let (x, y) = self.gui.window_to_movie_position(self.mouse_pos);
         self.player.handle_event(PlayerEvent::MouseMove { x, y });
+        #[cfg(feature = "demo120")]
+        if self.demo120 {
+            return;
+        }
         self.render_movie_if_needed();
+    }
+
+    #[cfg(feature = "demo120")]
+    fn interpolate(&self, player: &ruffle_core::Player) -> bool {
+        self.demo120 && player.is_playing() && self.target_hz > player.frame_rate() + 0.5
+    }
+
+    fn wants_frame(&self, player: &ruffle_core::Player) -> bool {
+        #[cfg(feature = "demo120")]
+        if self.interpolate(player) && player.has_intermediate_frame() {
+            return true;
+        }
+        player.needs_render()
+    }
+
+    #[cfg(feature = "demo120")]
+    fn monitor_target(window: &winit::window::Window, limit: Option<u32>) -> f64 {
+        let hz = window
+            .current_monitor()
+            .and_then(|monitor| monitor.refresh_rate_millihertz())
+            .filter(|&rate| rate >= 1_000)
+            .map_or(60.0, |rate| f64::from(rate) / 1_000.0);
+        // Choose an integer divisor of refresh to keep pacing even above 120 Hz.
+        limit.map_or_else(|| hz / (hz / 120.1).ceil(), |cap| hz.min(f64::from(cap)))
     }
 
     fn render_movie_if_needed(&mut self) {
         let mut player = self.player.get();
-        let player_needs_render = player.as_ref().is_some_and(|p| p.needs_render());
+        let wants_frame = player.as_ref().is_some_and(|p| self.wants_frame(p));
         let gui_needs_render = self.gui.needs_render();
-        if !player_needs_render && !gui_needs_render {
+        if !wants_frame && !gui_needs_render {
             return;
         }
 
         let now = Instant::now();
         let mut should_request_redraw = gui_needs_render;
 
-        if player_needs_render
+        if wants_frame
+            && self.frame_deadline.should_redraw(now)
             && !self.minimized
             && !self.occluded
-            && self.frame_deadline.should_redraw(now)
             && let Some(player) = player.as_deref_mut()
         {
-            let target_fps = player.frame_rate();
+            #[cfg(feature = "demo120")]
+            let interpolate = self.interpolate(player);
             let render_start = Instant::now();
-            player.render();
+            #[cfg(feature = "demo120")]
+            if interpolate {
+                if player.render_interpolated() {
+                    self.extra_frames += 1;
+                } else if player.has_intermediate_frame() {
+                    self.moving_frames += 1;
+                }
+                // The SWF cadence and display cadence need not divide evenly.
+                // Keep the same display phase when a new logic frame arrives.
+                self.frame_deadline.mark_interpolated(now, self.target_hz);
+            } else {
+                player.render();
+                self.frame_deadline.mark_rendered(now, player.frame_rate());
+            }
+            #[cfg(not(feature = "demo120"))]
+            {
+                player.render();
+                self.frame_deadline.mark_rendered(now, player.frame_rate());
+            }
             self.performance.record_render(render_start.elapsed());
             self.rendered_frames = self.rendered_frames.saturating_add(1);
-            self.frame_deadline.mark_rendered(now, target_fps);
             should_request_redraw = true;
         }
 
@@ -549,10 +657,11 @@ impl MainWindow {
             let sample_at = self.last_diagnostics_sample + Duration::from_secs(1);
             wake = Some(wake.map_or(sample_at, |w| w.min(sample_at)));
         }
-        let player_waiting_for_redraw = !self.minimized
+        if !self.minimized
             && !self.occluded
-            && self.player.get().is_some_and(|p| p.needs_render());
-        if player_waiting_for_redraw && let Some(deadline) = self.frame_deadline.next_deadline() {
+            && self.player.get().is_some_and(|p| self.wants_frame(&p))
+            && let Some(deadline) = self.frame_deadline.next_deadline()
+        {
             wake = Some(wake.map_or(deadline, |w| w.min(deadline)));
         }
         wake
@@ -577,6 +686,11 @@ impl MainWindow {
             return;
         }
         let now = Instant::now();
+        #[cfg(feature = "demo120")]
+        let elapsed = now
+            .duration_since(self.last_diagnostics_sample)
+            .as_secs_f64()
+            .max(0.001);
         self.last_diagnostics_sample = now;
 
         let metrics = self.process_diagnostics.sample();
@@ -585,10 +699,44 @@ impl MainWindow {
             let overlay_text = self
                 .extension
                 .borrow()
-                .metrics_overlay_text(perf_snapshot.render_hz, metrics, self.gui.currently_opened())
+                .metrics_overlay_text(
+                    perf_snapshot.render_hz,
+                    metrics,
+                    self.gui.currently_opened(),
+                )
                 .unwrap_or_default();
             self.gui.set_metrics_overlay_text(overlay_text);
+            #[cfg(feature = "demo120")]
+            {
+                let mode = if self.demo120 {
+                    let cap = self
+                        .rate_limit
+                        .map_or_else(|| "Auto".to_owned(), |hz| hz.to_string());
+                    format!("On   F9: {cap} ({:.1} Hz)", self.target_hz)
+                } else {
+                    "Original".to_owned()
+                };
+                self.gui.append_metrics_overlay_line(&format!(
+                    "Logic {:.1}   Extra {:.1}   Present {:.1}   F8: {mode}",
+                    self.logic_frames as f64 / elapsed,
+                    self.extra_frames as f64 / elapsed,
+                    self.presents as f64 / elapsed
+                ));
+            }
             self.gui.window().request_redraw();
+        }
+        #[cfg(feature = "demo120")]
+        {
+            if self.diagnostics_enabled {
+                tracing::info!(target: "ruffle_desktop::diagnostics",
+                    "demo120 enabled={} target={:.1} logic={} extra={} rendered={} presented={} moving_draws={}",
+                    self.demo120, self.target_hz, self.logic_frames, self.extra_frames,
+                    perf_snapshot.render_calls, self.presents, self.moving_frames);
+            }
+            self.extra_frames = 0;
+            self.moving_frames = 0;
+            self.logic_frames = 0;
+            self.presents = 0;
         }
         if !self.diagnostics_enabled {
             return;
@@ -817,7 +965,21 @@ impl ApplicationHandler<RuffleEvent> for App {
                 modifiers: Modifiers::default(),
                 time: now,
                 next_frame_time: None,
+                #[cfg(feature = "demo120")]
+                demo120: true,
+                #[cfg(feature = "demo120")]
+                target_hz: MainWindow::monitor_target(&window, None),
+                #[cfg(feature = "demo120")]
+                rate_limit: None,
+                #[cfg(feature = "demo120")]
+                logic_frames: 0,
+                #[cfg(feature = "demo120")]
+                extra_frames: 0,
+                #[cfg(feature = "demo120")]
+                presents: 0,
                 frame_deadline: FrameDeadline::new(),
+                #[cfg(feature = "demo120")]
+                moving_frames: 0,
                 performance: PerformanceTracker::new(now),
                 event_loop_proxy,
                 process_diagnostics: ProcessDiagnosticsSampler::new(),

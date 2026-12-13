@@ -578,6 +578,8 @@ impl Default for ActionQueue<'_> {
 /// As a convenience, this type can be deref-coerced to `Mutation<'gc>`, but note that explicitly
 /// writing `context.gc()` can be sometimes necessary to satisfy the borrow checker.
 pub struct RenderContext<'a, 'gc> {
+    #[cfg(feature = "demo120")]
+    pub(crate) motion_sample: Option<&'a mut crate::motion::MotionPlan>,
     /// The renderer, used by the display objects to register themselves.
     pub renderer: &'a mut dyn RenderBackend,
 
