@@ -193,13 +193,19 @@ impl TexturePool {
         self.end_frame_with_ttls(DEFAULT_SMALL_TEXTURE_IDLE_MS, DEFAULT_LARGE_TEXTURE_IDLE_MS);
     }
 
+    #[inline]
+    fn refresh_clock(&self) -> u64 {
+        let now_ms = self.started.elapsed().as_millis() as u64;
+        self.clock_ms.store(now_ms, Ordering::Relaxed);
+        now_ms
+    }
+
     /// Applies explicit idle timeouts (milliseconds) for
     /// small (`< 8 MiB`) and large (`>= 8 MiB`) textures, expiring excess idle
     /// textures per entry even in active buckets, then trims any remaining
     /// excess idle textures LRU-first until within `budget_bytes`.
     pub fn end_frame_with_ttls(&mut self, small_idle_ms: u64, large_idle_ms: u64) {
-        let now_ms = self.started.elapsed().as_millis() as u64;
-        self.clock_ms.store(now_ms, Ordering::Relaxed);
+        let now_ms = self.refresh_clock();
         self.allocated_bytes_since_pressure_poll = 0;
 
         self.pools.retain(|_, bucket| {
@@ -279,7 +285,7 @@ impl TexturePool {
             sample_count,
         };
         let bytes_per_texture = estimate_texture_bytes(size, format, sample_count);
-        let now_ms = self.clock_ms.load(Ordering::Relaxed);
+        let now_ms = self.refresh_clock();
         let clock_ms = self.clock_ms.clone();
         let bucket = self.pools.entry(key).or_insert_with(|| {
             let label = if cfg!(feature = "render_debug_labels") {
@@ -330,7 +336,7 @@ impl TexturePool {
         viewport_width: u32,
         viewport_height: u32,
     ) -> Arc<Globals> {
-        let now_ms = self.clock_ms.load(Ordering::Relaxed);
+        let now_ms = self.refresh_clock();
         let (last_used, globals) = self
             .globals_cache
             .entry(GlobalsKey {
@@ -601,7 +607,7 @@ mod tests {
     fn buffer_pool_lifo_reuse_and_per_entry_idle_ttl() {
         let clock = Arc::new(AtomicU64::new(0));
         let pool: BufferPool<u32, AlwaysCompatible> =
-            BufferPool::new_with_clock(clock.clone(), Box::new(|_, _| unreachable!()));
+            BufferPool::new_with_clock(clock, Box::new(|_, _| unreachable!()));
 
         // Seed 3 returned items at 0, 50, and 100 ms.
         {

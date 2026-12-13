@@ -696,6 +696,12 @@ impl FilterStampCache {
         self.evict_over_budget();
     }
 
+    /// Refreshes the cache clock at the start of a frame so lookups and inserts
+    /// after a long pause/minimize are not stamped with a stale timestamp.
+    pub fn begin_frame(&mut self) {
+        self.now_ms = cache_clock_ms();
+    }
+
     /// Age entries by elapsed time, independently of the number of draws.
     pub fn end_frame(&mut self) {
         self.sweep(cache_clock_ms());
@@ -883,7 +889,7 @@ mod tests {
             width: 64,
             height: 64,
         };
-        cache.insert(k1, info1.clone(), d1);
+        cache.insert(k1, info1, d1);
         assert_eq!(cache.stats().0, 1);
 
         let mut cl2 = CommandList::new();
