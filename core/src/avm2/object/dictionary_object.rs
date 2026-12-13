@@ -15,7 +15,8 @@ use ruffle_common::utils::HasPrefixField;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 
-const WEAK_ENUM_BIT: u32 = 0x8000_0000;
+// AVM2 coerces enumeration cursors to signed int; bit 31 would end iteration.
+const WEAK_ENUM_BIT: u32 = 1 << 30;
 
 /// Weak object key wrapper hashed and compared by stable GC allocation address.
 ///
@@ -196,7 +197,11 @@ impl<'gc> DictionaryObject<'gc> {
             if let Some(key) = weak_map.key_at(next_idx)
                 && key.0.upgrade(mc).is_some()
             {
-                return WEAK_ENUM_BIT | (next_idx as u32);
+                return if next_idx < WEAK_ENUM_BIT as usize {
+                    WEAK_ENUM_BIT | next_idx as u32
+                } else {
+                    0
+                };
             }
             weak_index = next_idx;
         }
@@ -232,7 +237,7 @@ impl<'gc> TObject<'gc> for DictionaryObject<'gc> {
         if last_index == 0 {
             self.prune_dead_weak_keys(mc);
             let next_base = self.base().get_next_enumerant(0);
-            if next_base != 0 {
+            if (1..WEAK_ENUM_BIT).contains(&next_base) {
                 return Ok(next_base);
             }
             return Ok(self.next_live_weak_enumerant(0, mc));
@@ -240,7 +245,7 @@ impl<'gc> TObject<'gc> for DictionaryObject<'gc> {
 
         if (last_index & WEAK_ENUM_BIT) == 0 {
             let next_base = self.base().get_next_enumerant(last_index);
-            if next_base != 0 {
+            if (1..WEAK_ENUM_BIT).contains(&next_base) {
                 return Ok(next_base);
             }
             return Ok(self.next_live_weak_enumerant(0, mc));
@@ -255,7 +260,7 @@ impl<'gc> TObject<'gc> for DictionaryObject<'gc> {
         index: u32,
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
-        if (index & WEAK_ENUM_BIT) != 0 {
+        if self.has_weak_keys() && (index & WEAK_ENUM_BIT) != 0 {
             let weak_index = (index & !WEAK_ENUM_BIT) as usize;
             let key = self.0.weak_values.borrow().key_at(weak_index).copied();
             if let Some(key) = key
@@ -274,7 +279,7 @@ impl<'gc> TObject<'gc> for DictionaryObject<'gc> {
         index: u32,
         _activation: &mut Activation<'_, 'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
-        if (index & WEAK_ENUM_BIT) != 0 {
+        if self.has_weak_keys() && (index & WEAK_ENUM_BIT) != 0 {
             let weak_index = (index & !WEAK_ENUM_BIT) as usize;
             return Ok(self
                 .0
