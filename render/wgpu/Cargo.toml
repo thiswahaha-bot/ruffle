@@ -33,6 +33,7 @@ ruffle_render = { path = "..", features = ["tessellator", "wgpu"] }
 smallvec = { workspace = true }
 swf = { path = "../../swf" }
 tracing = { workspace = true }
+web-time = "1.1.0"
 wgpu = { workspace = true, features = ["naga-ir"] }
 wgpu-profiler = { workspace = true }
 
