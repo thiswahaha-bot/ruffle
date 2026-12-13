@@ -220,7 +220,7 @@ fn run_with_opt_inner(opt: Opt, extension: Box<dyn DesktopExtension>) -> Result<
 
     #[cfg(windows)]
     if let Err(error) = &result {
-        eprintln!("{:?}", error)
+        eprintln!("{error:?}")
     }
 
     result

@@ -888,7 +888,8 @@ mod tests {
         );
         assert_eq!(Vec::<ParseWarning>::new(), result.warnings);
 
-        let bad = read_preferences("soft_filter_scale = 60\nmax_msaa = 3\ndefault_frame_rate = 0.0\n");
+        let bad =
+            read_preferences("soft_filter_scale = 60\nmax_msaa = 3\ndefault_frame_rate = 0.0\n");
         assert_eq!(bad.values().soft_filter_scale, None);
         assert_eq!(bad.values().max_msaa, None);
         assert_eq!(bad.values().default_frame_rate, None);

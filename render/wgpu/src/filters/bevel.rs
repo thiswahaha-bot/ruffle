@@ -179,68 +179,67 @@ impl BevelFilter {
         let angle = filter.angle.to_f32();
         let blur_offset = (angle.cos() * distance, angle.sin() * distance);
 
-        let (blurred_view, vertices, blur_uv_bounds) =
-            if let Some(BlurredSubregion {
-                target: blurred_target,
-                logical_size,
-            }) = &blurred
-            {
-                blurred_target.ensure_cleared(draw_encoder);
-                let tex = blurred_target.color_texture();
-                let tex_w = tex.width() as f32;
-                let tex_h = tex.height() as f32;
-                let bw = logical_size.0 as f32;
-                let bh = logical_size.1 as f32;
-                let source_w = source.texture.width() as f32;
-                let source_h = source.texture.height() as f32;
-                let src_left = source.point.0 as f32 / source_w;
-                let src_top = source.point.1 as f32 / source_h;
-                let src_right = (source.point.0 + source.size.0) as f32 / source_w;
-                let src_bottom = (source.point.1 + source.size.1) as f32 / source_h;
+        let (blurred_view, vertices, blur_uv_bounds) = if let Some(BlurredSubregion {
+            target: blurred_target,
+            logical_size,
+        }) = &blurred
+        {
+            blurred_target.ensure_cleared(draw_encoder);
+            let tex = blurred_target.color_texture();
+            let tex_w = tex.width() as f32;
+            let tex_h = tex.height() as f32;
+            let bw = logical_size.0 as f32;
+            let bh = logical_size.1 as f32;
+            let source_w = source.texture.width() as f32;
+            let source_h = source.texture.height() as f32;
+            let src_left = source.point.0 as f32 / source_w;
+            let src_top = source.point.1 as f32 / source_h;
+            let src_right = (source.point.0 + source.size.0) as f32 / source_w;
+            let src_bottom = (source.point.1 + source.size.1) as f32 / source_h;
 
-                let verts = [
-                    FilterVertexWithDoubleBlur {
-                        position: [0.0, 0.0],
-                        source_uv: [src_left, src_top],
-                        blur_uv_left: [blur_offset.0 / tex_w, blur_offset.1 / tex_h],
-                        blur_uv_right: [-blur_offset.0 / tex_w, -blur_offset.1 / tex_h],
-                    },
-                    FilterVertexWithDoubleBlur {
-                        position: [1.0, 0.0],
-                        source_uv: [src_right, src_top],
-                        blur_uv_left: [(bw + blur_offset.0) / tex_w, blur_offset.1 / tex_h],
-                        blur_uv_right: [(bw - blur_offset.0) / tex_w, -blur_offset.1 / tex_h],
-                    },
-                    FilterVertexWithDoubleBlur {
-                        position: [1.0, 1.0],
-                        source_uv: [src_right, src_bottom],
-                        blur_uv_left: [(bw + blur_offset.0) / tex_w, (bh + blur_offset.1) / tex_h],
-                        blur_uv_right: [(bw - blur_offset.0) / tex_w, (bh - blur_offset.1) / tex_h],
-                    },
-                    FilterVertexWithDoubleBlur {
-                        position: [0.0, 1.0],
-                        source_uv: [src_left, src_bottom],
-                        blur_uv_left: [blur_offset.0 / tex_w, (bh + blur_offset.1) / tex_h],
-                        blur_uv_right: [-blur_offset.0 / tex_w, (bh - blur_offset.1) / tex_h],
-                    },
-                ];
-                let bounds = [0.0, 0.0, bw / tex_w, bh / tex_h];
-                (blurred_target.color_view(), verts, bounds)
-            } else {
-                let source_w = source.texture.width() as f32;
-                let source_h = source.texture.height() as f32;
-                let bounds = [
-                    source.point.0 as f32 / source_w,
-                    source.point.1 as f32 / source_h,
-                    (source.point.0 + source.size.0) as f32 / source_w,
-                    (source.point.1 + source.size.1) as f32 / source_h,
-                ];
-                (
-                    source.view,
-                    source.vertices_with_highlight_and_shadow(blur_offset),
-                    bounds,
-                )
-            };
+            let verts = [
+                FilterVertexWithDoubleBlur {
+                    position: [0.0, 0.0],
+                    source_uv: [src_left, src_top],
+                    blur_uv_left: [blur_offset.0 / tex_w, blur_offset.1 / tex_h],
+                    blur_uv_right: [-blur_offset.0 / tex_w, -blur_offset.1 / tex_h],
+                },
+                FilterVertexWithDoubleBlur {
+                    position: [1.0, 0.0],
+                    source_uv: [src_right, src_top],
+                    blur_uv_left: [(bw + blur_offset.0) / tex_w, blur_offset.1 / tex_h],
+                    blur_uv_right: [(bw - blur_offset.0) / tex_w, -blur_offset.1 / tex_h],
+                },
+                FilterVertexWithDoubleBlur {
+                    position: [1.0, 1.0],
+                    source_uv: [src_right, src_bottom],
+                    blur_uv_left: [(bw + blur_offset.0) / tex_w, (bh + blur_offset.1) / tex_h],
+                    blur_uv_right: [(bw - blur_offset.0) / tex_w, (bh - blur_offset.1) / tex_h],
+                },
+                FilterVertexWithDoubleBlur {
+                    position: [0.0, 1.0],
+                    source_uv: [src_left, src_bottom],
+                    blur_uv_left: [blur_offset.0 / tex_w, (bh + blur_offset.1) / tex_h],
+                    blur_uv_right: [-blur_offset.0 / tex_w, (bh - blur_offset.1) / tex_h],
+                },
+            ];
+            let bounds = [0.0, 0.0, bw / tex_w, bh / tex_h];
+            (blurred_target.color_view(), verts, bounds)
+        } else {
+            let source_w = source.texture.width() as f32;
+            let source_h = source.texture.height() as f32;
+            let bounds = [
+                source.point.0 as f32 / source_w,
+                source.point.1 as f32 / source_h,
+                (source.point.0 + source.size.0) as f32 / source_w,
+                (source.point.1 + source.size.1) as f32 / source_h,
+            ];
+            (
+                source.view,
+                source.vertices_with_highlight_and_shadow(blur_offset),
+                bounds,
+            )
+        };
 
         let max_dim = descriptors.limits.max_texture_dimension_2d;
         let bucket_w = bucket_filter_dim(source.size.0, max_dim);

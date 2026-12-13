@@ -222,15 +222,16 @@ pub fn command_screen_aabb(command: &Command, depth: usize) -> Option<Option<[f3
     }
 }
 
-fn collect_command_list_bounds(commands: &CommandList, depth: usize) -> Option<Option<FloatBounds>> {
+fn collect_command_list_bounds(
+    commands: &CommandList,
+    depth: usize,
+) -> Option<Option<FloatBounds>> {
     if depth > MAX_REGION_DEPTH {
         return None;
     }
     let mut acc: Option<FloatBounds> = None;
     for cmd in &commands.commands {
-        let Some(cmd_aabb) = command_screen_aabb(cmd, depth) else {
-            return None;
-        };
+        let cmd_aabb = command_screen_aabb(cmd, depth)?;
         if let Some([min_x, min_y, max_x, max_y]) = cmd_aabb {
             let fb = FloatBounds {
                 min_x,
@@ -358,12 +359,10 @@ pub fn contains_layer_dependent_blend(commands: &CommandList) -> bool {
             Command::RenderAlphaMask {
                 maskee_commands,
                 mask_commands,
-            } => {
-                if contains_layer_dependent_blend(maskee_commands)
-                    || contains_layer_dependent_blend(mask_commands)
-                {
-                    return true;
-                }
+            } if contains_layer_dependent_blend(maskee_commands)
+                || contains_layer_dependent_blend(mask_commands) =>
+            {
+                return true;
             }
             _ => {}
         }

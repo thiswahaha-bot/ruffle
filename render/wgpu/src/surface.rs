@@ -14,14 +14,14 @@ use crate::command_encoder::{
 };
 use crate::filters::FilterSource;
 use crate::mesh::Mesh;
+use crate::pipelines::DirectComplexBlendMode;
 use crate::pixel_bender::{ShaderMode, run_pixelbender_shader_impl};
 use crate::surface::buffers::{ChunkBufferBuilder, ChunkBuffers};
 pub use crate::surface::commands::LayerRef;
 use crate::surface::commands::execute_commands;
+use crate::surface::region::BlendRegion;
 use crate::utils::run_copy_pipeline;
 use crate::utils::supported_sample_count;
-use crate::pipelines::DirectComplexBlendMode;
-use crate::surface::region::BlendRegion;
 use crate::{Descriptors, Pipelines, PosUvVertex};
 use chunk::{ChunkBlendMode, CommandRenderer, DrawCommand};
 use ruffle_render::commands::CommandList;
@@ -44,10 +44,9 @@ static CONFIGURED_MAX_MSAA: AtomicU32 = AtomicU32::new(0);
 /// Configures the runtime MSAA sample cap from CLI or saved preferences.
 /// Passing `None` restores the automatic QHD/4K 2x cap (unless `RUFFLE_GPU_MAX_MSAA` is set).
 pub fn set_configured_max_msaa(cap: Option<u32>) {
-    let encoded = match cap {
-        Some(v @ (1 | 2 | 4 | 8 | 16)) => v,
-        _ => 0,
-    };
+    let encoded = cap
+        .filter(|v| matches!(v, 1 | 2 | 4 | 8 | 16))
+        .unwrap_or_default();
     CONFIGURED_MAX_MSAA.store(encoded, Ordering::Relaxed);
 }
 
@@ -77,7 +76,7 @@ pub(crate) fn effective_requested_samples(requested: u32, width: u32, height: u3
     }
     let pixels = u64::from(width).saturating_mul(u64::from(height));
     if pixels >= HIGH_RES_MSAA_CAP_PIXELS {
-        requested.min(2).max(1)
+        requested.clamp(1, 2)
     } else {
         requested.max(1)
     }
@@ -109,11 +108,8 @@ impl Surface {
         };
 
         let requested_samples = effective_requested_samples(quality.sample_count(), width, height);
-        let sample_count = supported_sample_count(
-            &descriptors.adapter,
-            requested_samples,
-            frame_buffer_format,
-        );
+        let sample_count =
+            supported_sample_count(&descriptors.adapter, requested_samples, frame_buffer_format);
         let pipelines = descriptors.pipelines(sample_count, frame_buffer_format);
         let chunk_pass_budget = resolve_chunk_pass_budget(descriptors.backend);
         Self {
@@ -311,27 +307,24 @@ impl Surface {
             region.origin(),
             region.extent(),
         );
-        let parent_bind_group =
-            descriptors
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: create_debug_label!("Direct complex blend parent snapshot").as_deref(),
-                    layout: &descriptors.bind_layouts.bitmap,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(
-                                parent_blend_buffer.view(),
-                            ),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(
-                                descriptors.bitmap_samplers.get_sampler(false, false),
-                            ),
-                        },
-                    ],
-                });
+        let parent_bind_group = descriptors
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: create_debug_label!("Direct complex blend parent snapshot").as_deref(),
+                layout: &descriptors.bind_layouts.bitmap,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(parent_blend_buffer.view()),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(
+                            descriptors.bitmap_samplers.get_sampler(false, false),
+                        ),
+                    },
+                ],
+            });
 
         let mut render_pass = draw_encoder.scoped_render_pass(
             "Direct complex blend batch",

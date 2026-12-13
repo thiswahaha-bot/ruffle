@@ -1528,8 +1528,8 @@ pub fn render_base<'gc>(
         filters.retain(|f| !f.impotent());
 
         // For dirty filtered objects, check FilterStampCache before allocating a fresh GPU texture.
-        let mut deferred_filtered_rebuild: Option<(u32, u32, u32, u32, Point<i32>, Vec<Filter>)> =
-            None;
+        type DeferredFilteredRebuild = (u32, u32, u32, u32, Point<i32>, Vec<Filter>);
+        let mut deferred_filtered_rebuild: Option<DeferredFilteredRebuild> = None;
 
         if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
             let width = bounds.width().to_pixels().ceil().max(0.0);

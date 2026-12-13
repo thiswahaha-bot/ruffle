@@ -550,10 +550,9 @@ impl<'gc> Font<'gc> {
     /// (called when unloading a SWF library).
     pub fn evict_all_swf_glyph_handles(self) -> usize {
         match &self.0.glyphs {
-            GlyphSource::Memory { glyphs, .. } => glyphs
-                .iter()
-                .filter(|g| g.evict_gpu_handle())
-                .count(),
+            GlyphSource::Memory { glyphs, .. } => {
+                glyphs.iter().filter(|g| g.evict_gpu_handle()).count()
+            }
             _ => 0,
         }
     }

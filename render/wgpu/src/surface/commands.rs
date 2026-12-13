@@ -516,9 +516,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         }
 
         // Try encoding into either the active batch or a fresh batch.
-        if can_append_existing
-            && let Some(batch) = self.pending_direct_blends.as_mut()
-        {
+        if can_append_existing && let Some(batch) = self.pending_direct_blends.as_mut() {
             let prev_items_len = batch.items.len();
             if Self::encode_direct_blend_commands(
                 &self.descriptors.quad,
@@ -623,8 +621,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
                     let Ok(inst) = builder.add_transform(&transform) else {
                         return false;
                     };
-                    let Ok(draw_offsets) =
-                        builder.add_draw(quad, inst, DrawVertices::PosColorQuad)
+                    let Ok(draw_offsets) = builder.add_draw(quad, inst, DrawVertices::PosColorQuad)
                     else {
                         return false;
                     };
@@ -870,18 +867,15 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
                     Some(quad) => DrawVertices::CustomPosUvQuad(bytemuck::cast_slice(quad)),
                     None => DrawVertices::PosUvQuad,
                 };
-                self.add_to_current(
-                    &transform,
-                    &mut None,
-                    vertices,
-                    |draw_offsets| DrawCommand::RenderTexture {
+                self.add_to_current(&transform, &mut None, vertices, |draw_offsets| {
+                    DrawCommand::RenderTexture {
                         _texture: Some(texture),
                         binds: bind_group,
                         draw_offsets,
                         blend_mode,
                         render_stage3d: false,
-                    },
-                );
+                    }
+                });
                 self.current_has_pooled_textures = true;
             }
             blend_type => {

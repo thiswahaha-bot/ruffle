@@ -27,7 +27,10 @@ static CLOCK_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// `0` is reserved to mean "never used / not yet stamped".
 #[inline]
 pub fn cache_clock_ms() -> u64 {
-    let elapsed_ms = CLOCK_EPOCH.elapsed().as_millis().min(u128::from(u64::MAX - 1)) as u64;
+    let elapsed_ms = CLOCK_EPOCH
+        .elapsed()
+        .as_millis()
+        .min(u128::from(u64::MAX - 1)) as u64;
     elapsed_ms.saturating_add(1)
 }
 
@@ -119,8 +122,7 @@ impl CachePolicy {
     /// Effective idle threshold (in ms) for immutable SWF bitmap fill handles (`None` if disabled).
     #[inline]
     pub fn swf_bitmap_idle_ms(&self) -> Option<u64> {
-        (self.swf_cache_idle_seconds > 0)
-            .then(|| self.swf_cache_idle_seconds.saturating_mul(1000))
+        (self.swf_cache_idle_seconds > 0).then(|| self.swf_cache_idle_seconds.saturating_mul(1000))
     }
 
     /// Effective idle threshold (in ms) for Graphic / MorphShape GPU meshes (`None` if disabled).

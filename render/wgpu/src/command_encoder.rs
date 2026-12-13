@@ -92,7 +92,8 @@ pub fn maybe_pressure_poll_in_scope(
     if !can_flush_inside_profiler_scope() || !texture_pool.should_pressure_poll() {
         return false;
     }
-    let allocated_mb = texture_pool.allocated_bytes_since_pressure_poll() as f64 / (1024.0 * 1024.0);
+    let allocated_mb =
+        texture_pool.allocated_bytes_since_pressure_poll() as f64 / (1024.0 * 1024.0);
     tracing::debug!(
         "Scratch texture pressure poll: {:.1} MiB allocated since last poll",
         allocated_mb
