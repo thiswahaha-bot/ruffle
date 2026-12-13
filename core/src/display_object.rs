@@ -223,7 +223,10 @@ impl BitmapCache {
             && current.height == bucket_height
             && Arc::strong_count(&current.handle.0) == 1
         {
-            return; // Same bucket and exclusively owned — reuse GPU texture in-place
+            // A parent may hash this handle before the queued redraw reaches the GPU.
+            // Filter stamp dependencies are weak and don't affect strong_count.
+            crate::filter_stamp_cache::notify_bitmap_handle_mutated(&current.handle);
+            return;
         }
 
         if renderer.is_offscreen_supported()
