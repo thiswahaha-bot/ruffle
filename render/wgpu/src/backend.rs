@@ -1560,7 +1560,12 @@ async fn request_device(
 
     features |= optional_features & adapter.features();
 
-    let memory_hints = resolve_memory_hints(memory_hints_override);
+    let memory_hints_env = std::env::var("RUFFLE_GPU_MEMORY_HINTS").ok();
+    let memory_hints = resolve_memory_hints(
+        adapter.get_info().backend,
+        memory_hints_override,
+        memory_hints_env.as_deref(),
+    );
     tracing::info!("GPU memory policy: hints={memory_hints:?}");
 
     adapter
@@ -1581,8 +1586,13 @@ fn default_compact_memory_hints() -> wgpu::MemoryHints {
     }
 }
 
-fn resolve_memory_hints(override_hint: Option<wgpu::MemoryHints>) -> wgpu::MemoryHints {
-    if let Ok(raw) = std::env::var("RUFFLE_GPU_MEMORY_HINTS") {
+fn resolve_memory_hints(
+    backend: wgpu::Backend,
+    override_hint: Option<wgpu::MemoryHints>,
+    env_hint: Option<&str>,
+) -> wgpu::MemoryHints {
+    // Keep the environment variable as an explicit advanced opt-out from the fallback.
+    if let Some(raw) = env_hint {
         match raw.trim().to_ascii_lowercase().as_str() {
             "performance" => return wgpu::MemoryHints::Performance,
             "memory" | "memory_usage" | "memoryusage" => return wgpu::MemoryHints::MemoryUsage,
@@ -1594,7 +1604,19 @@ fn resolve_memory_hints(override_hint: Option<wgpu::MemoryHints>) -> wgpu::Memor
             }
         }
     }
-    override_hint.unwrap_or_else(default_compact_memory_hints)
+    match (backend, override_hint) {
+        (wgpu::Backend::Vulkan, Some(wgpu::MemoryHints::Performance)) => {
+            // Large Vulkan allocator blocks (128-256 MiB) can exhaust low-VRAM cards
+            // before actual resources fill memory. The GL backend ignores memory hints,
+            // so leave it and all other backends unchanged.
+            tracing::warn!(
+                "GPU memory policy: falling back from Performance to compact blocks (4-16 MiB) \
+                 on Vulkan to avoid VRAM exhaustion; set RUFFLE_GPU_MEMORY_HINTS=performance to opt out"
+            );
+            default_compact_memory_hints()
+        }
+        (_, hint) => hint.unwrap_or_else(default_compact_memory_hints),
+    }
 }
 
 /// Determines how we choose our frame buffer
@@ -1718,5 +1740,96 @@ impl ActiveFrame {
         );
         texture_pool.reset_pressure_bytes();
         true
+    }
+}
+
+#[cfg(test)]
+mod memory_hint_tests {
+    use super::resolve_memory_hints;
+    use wgpu::{Backend, MemoryHints};
+
+    fn assert_compact(hint: MemoryHints) {
+        match hint {
+            MemoryHints::Manual {
+                suballocated_device_memory_block_size: blocks,
+            } => assert_eq!(blocks, (4 * 1024 * 1024)..(16 * 1024 * 1024)),
+            actual => panic!("expected compact blocks, got {actual:?}"),
+        }
+    }
+
+    #[test]
+    fn only_vulkan_falls_back_from_performance() {
+        assert_compact(resolve_memory_hints(
+            Backend::Vulkan,
+            Some(MemoryHints::Performance),
+            None,
+        ));
+        for backend in [Backend::Gl, Backend::Dx12, Backend::Metal] {
+            assert!(matches!(
+                resolve_memory_hints(backend, Some(MemoryHints::Performance), None),
+                MemoryHints::Performance
+            ));
+        }
+    }
+
+    #[test]
+    fn preserves_non_performance_and_default_hints() {
+        assert!(matches!(
+            resolve_memory_hints(Backend::Vulkan, Some(MemoryHints::MemoryUsage), None),
+            MemoryHints::MemoryUsage
+        ));
+        let custom = (8 * 1024 * 1024)..(32 * 1024 * 1024);
+        assert!(matches!(
+            resolve_memory_hints(
+                Backend::Vulkan,
+                Some(MemoryHints::Manual {
+                    suballocated_device_memory_block_size: custom.clone(),
+                }),
+                None,
+            ),
+            MemoryHints::Manual {
+                suballocated_device_memory_block_size: blocks,
+            } if blocks == custom
+        ));
+        assert_compact(resolve_memory_hints(Backend::Vulkan, None, None));
+        assert_compact(resolve_memory_hints(Backend::Gl, None, None));
+    }
+
+    #[test]
+    fn valid_environment_values_take_precedence() {
+        assert!(matches!(
+            resolve_memory_hints(
+                Backend::Vulkan,
+                Some(MemoryHints::MemoryUsage),
+                Some(" Performance "),
+            ),
+            MemoryHints::Performance
+        ));
+        assert!(matches!(
+            resolve_memory_hints(
+                Backend::Vulkan,
+                Some(MemoryHints::Performance),
+                Some("memory"),
+            ),
+            MemoryHints::MemoryUsage
+        ));
+        assert_compact(resolve_memory_hints(
+            Backend::Dx12,
+            Some(MemoryHints::Performance),
+            Some("manual"),
+        ));
+    }
+
+    #[test]
+    fn unknown_environment_value_uses_normal_policy() {
+        assert_compact(resolve_memory_hints(
+            Backend::Vulkan,
+            Some(MemoryHints::Performance),
+            Some("unknown"),
+        ));
+        assert!(matches!(
+            resolve_memory_hints(Backend::Gl, Some(MemoryHints::Performance), Some("unknown")),
+            MemoryHints::Performance
+        ));
     }
 }
