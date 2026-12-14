@@ -364,6 +364,19 @@ impl PreferencesDialog {
         }
         ui.end_row();
 
+        if self.gpu_memory_hints == GpuMemoryHints::Performance {
+            ui.label("");
+            let warning_color = ui.visuals().warn_fg_color;
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text(locale, "gpu-memory-hints-performance-warning"))
+                        .color(warning_color),
+                )
+                .wrap(),
+            );
+            ui.end_row();
+        }
+
         ui.label(text(locale, "soft-filter-scale"))
             .on_hover_text(text(locale, "soft-filter-scale-description"));
         if self.soft_filter_scale_readonly {

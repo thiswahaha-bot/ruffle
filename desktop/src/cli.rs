@@ -136,6 +136,8 @@ pub struct Opt {
 
     /// GPU memory allocation strategy hint (performance, memory, or compact).
     /// This option temporarily overrides any stored preference.
+    /// On Vulkan, `performance` falls back to `compact` unless
+    /// `RUFFLE_GPU_MEMORY_HINTS=performance` is explicitly set.
     #[clap(long)]
     pub gpu_memory_hints: Option<GpuMemoryHints>,
 
