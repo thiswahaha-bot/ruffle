@@ -1273,6 +1273,155 @@ fn scaling_grid_hit_test_points(
     hit_points
 }
 
+fn snap_interior_grid_lines(lines: &mut [Twips; 4]) {
+    let increasing = lines[3] >= lines[0];
+    let (lo, hi) = if increasing {
+        (lines[0], lines[3])
+    } else {
+        (lines[3], lines[0])
+    };
+    for interior in &mut lines[1..=2] {
+        let snapped = Twips::from_pixels(interior.to_pixels().round());
+        *interior = snapped.clamp(lo, hi);
+    }
+    if increasing {
+        if lines[1] > lines[2] {
+            let mid =
+                Twips::from_pixels(((lines[1].to_pixels() + lines[2].to_pixels()) * 0.5).round())
+                    .clamp(lo, hi);
+            lines[1] = mid;
+            lines[2] = mid;
+        }
+    } else if lines[1] < lines[2] {
+        let mid = Twips::from_pixels(((lines[1].to_pixels() + lines[2].to_pixels()) * 0.5).round())
+            .clamp(lo, hi);
+        lines[1] = mid;
+        lines[2] = mid;
+    }
+}
+
+fn scaling_grid_slice_render_transforms(
+    grid: &ScalingGridInfo,
+    base_matrix: Matrix,
+) -> Vec<(Matrix, Matrix)> {
+    let parent_matrix = base_matrix * grid.object_matrix_inverse;
+    let axis_aligned_parent =
+        parent_matrix.b.abs() <= f32::EPSILON && parent_matrix.c.abs() <= f32::EPSILON;
+
+    let mut slices = Vec::with_capacity(9);
+
+    if axis_aligned_parent {
+        let mut screen_x = [
+            parent_matrix.tx + scale_twips(grid.x.dest[0], parent_matrix.a),
+            parent_matrix.tx + scale_twips(grid.x.dest[1], parent_matrix.a),
+            parent_matrix.tx + scale_twips(grid.x.dest[2], parent_matrix.a),
+            parent_matrix.tx + scale_twips(grid.x.dest[3], parent_matrix.a),
+        ];
+        let mut screen_y = [
+            parent_matrix.ty + scale_twips(grid.y.dest[0], parent_matrix.d),
+            parent_matrix.ty + scale_twips(grid.y.dest[1], parent_matrix.d),
+            parent_matrix.ty + scale_twips(grid.y.dest[2], parent_matrix.d),
+            parent_matrix.ty + scale_twips(grid.y.dest[3], parent_matrix.d),
+        ];
+        snap_interior_grid_lines(&mut screen_x);
+        snap_interior_grid_lines(&mut screen_y);
+
+        for y in 0..3 {
+            if screen_y[y] == screen_y[y + 1] {
+                continue;
+            }
+            let Some((scale_y, translate_y)) = slice_axis_transform(
+                grid.y.source[y],
+                grid.y.source[y + 1],
+                screen_y[y],
+                screen_y[y + 1],
+            ) else {
+                continue;
+            };
+            let mask_y0 = screen_y[y].min(screen_y[y + 1]);
+            let mask_y1 = screen_y[y].max(screen_y[y + 1]);
+
+            for x in 0..3 {
+                if screen_x[x] == screen_x[x + 1] {
+                    continue;
+                }
+                let Some((scale_x, translate_x)) = slice_axis_transform(
+                    grid.x.source[x],
+                    grid.x.source[x + 1],
+                    screen_x[x],
+                    screen_x[x + 1],
+                ) else {
+                    continue;
+                };
+                let mask_x0 = screen_x[x].min(screen_x[x + 1]);
+                let mask_x1 = screen_x[x].max(screen_x[x + 1]);
+
+                let world_piece_matrix = Matrix {
+                    a: scale_x,
+                    d: scale_y,
+                    tx: translate_x,
+                    ty: translate_y,
+                    ..Default::default()
+                };
+                let mask_matrix = Matrix::create_box(
+                    (mask_x1 - mask_x0).to_pixels() as f32,
+                    (mask_y1 - mask_y0).to_pixels() as f32,
+                    mask_x0,
+                    mask_y0,
+                );
+                slices.push((world_piece_matrix, mask_matrix));
+            }
+        }
+    } else {
+        for y in 0..3 {
+            if grid.y.dest[y] == grid.y.dest[y + 1] {
+                continue;
+            }
+            let Some((scale_y, translate_y)) = slice_axis_transform(
+                grid.y.source[y],
+                grid.y.source[y + 1],
+                grid.y.dest[y],
+                grid.y.dest[y + 1],
+            ) else {
+                continue;
+            };
+
+            for x in 0..3 {
+                if grid.x.dest[x] == grid.x.dest[x + 1] {
+                    continue;
+                }
+                let Some((scale_x, translate_x)) = slice_axis_transform(
+                    grid.x.source[x],
+                    grid.x.source[x + 1],
+                    grid.x.dest[x],
+                    grid.x.dest[x + 1],
+                ) else {
+                    continue;
+                };
+
+                let piece_matrix = Matrix {
+                    a: scale_x,
+                    d: scale_y,
+                    tx: translate_x,
+                    ty: translate_y,
+                    ..Default::default()
+                };
+                let dest_rect = Rectangle {
+                    x_min: grid.x.dest[x].min(grid.x.dest[x + 1]),
+                    x_max: grid.x.dest[x].max(grid.x.dest[x + 1]),
+                    y_min: grid.y.dest[y].min(grid.y.dest[y + 1]),
+                    y_max: grid.y.dest[y].max(grid.y.dest[y + 1]),
+                };
+                let world_piece_matrix = parent_matrix * piece_matrix;
+                let mask_matrix = parent_matrix * Matrix::create_box_from_rectangle(&dest_rect);
+                slices.push((world_piece_matrix, mask_matrix));
+            }
+        }
+    }
+
+    slices
+}
+
 fn render_self_with_scaling_grid<'gc>(
     this: DisplayObject<'gc>,
     context: &mut RenderContext<'_, 'gc>,
@@ -1283,61 +1432,21 @@ fn render_self_with_scaling_grid<'gc>(
         return;
     };
 
-    for y in 0..3 {
-        let Some((scale_y, translate_y)) = slice_axis_transform(
-            grid.y.source[y],
-            grid.y.source[y + 1],
-            grid.y.dest[y],
-            grid.y.dest[y + 1],
-        ) else {
-            continue;
-        };
+    let base_matrix = context.transform_stack.transform().matrix;
+    for (world_piece_matrix, mask_matrix) in
+        scaling_grid_slice_render_transforms(&grid, base_matrix)
+    {
+        context.transform_stack.push_matrix(world_piece_matrix);
 
-        for x in 0..3 {
-            let Some((scale_x, translate_x)) = slice_axis_transform(
-                grid.x.source[x],
-                grid.x.source[x + 1],
-                grid.x.dest[x],
-                grid.x.dest[x + 1],
-            ) else {
-                continue;
-            };
+        context.commands.push_mask();
+        context.commands.draw_rect(Color::WHITE, mask_matrix);
+        context.commands.activate_mask();
+        this.render_self(context);
+        context.commands.deactivate_mask();
+        context.commands.draw_rect(Color::WHITE, mask_matrix);
+        context.commands.pop_mask();
 
-            let source_rect = Rectangle {
-                x_min: grid.x.source[x],
-                x_max: grid.x.source[x + 1],
-                y_min: grid.y.source[y],
-                y_max: grid.y.source[y + 1],
-            };
-            let piece_matrix = Matrix {
-                a: scale_x,
-                d: scale_y,
-                tx: translate_x,
-                ty: translate_y,
-                ..Default::default()
-            };
-            let local_piece_matrix = grid.object_matrix_inverse * piece_matrix;
-            let piece_transform = Transform {
-                matrix: local_piece_matrix,
-                color_transform: Default::default(),
-                perspective_projection: None,
-                tz: Default::default(),
-            };
-
-            context.transform_stack.push(&piece_transform);
-            let mask_matrix = context.transform_stack.transform().matrix
-                * Matrix::create_box_from_rectangle(&source_rect);
-
-            context.commands.push_mask();
-            context.commands.draw_rect(Color::WHITE, mask_matrix);
-            context.commands.activate_mask();
-            this.render_self(context);
-            context.commands.deactivate_mask();
-            context.commands.draw_rect(Color::WHITE, mask_matrix);
-            context.commands.pop_mask();
-
-            context.transform_stack.pop();
-        }
+        context.transform_stack.pop();
     }
 }
 
@@ -1391,6 +1500,91 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, Point::new(px(100), px(100)));
         assert_eq!(hits[0].1 * point, Point::new(px(50), px(50)));
+    }
+
+    #[test]
+    fn scaling_grid_masks_share_exact_pixel_aligned_interior_seams() {
+        // Matches FramePlayer.swf DefineSprite id=1065 (UI_FightSkillTip backMc)
+        // with fractional non-uniform scaling across 1x/1.5x/2K/4K viewports.
+        let object_matrix = Matrix {
+            a: 1.249939,
+            d: 0.68740845,
+            tx: Twips::new(100),
+            ty: Twips::new(0),
+            ..Default::default()
+        };
+        let grid = ScalingGridInfo {
+            object_matrix_inverse: object_matrix.inverse().unwrap(),
+            x: scaling_grid_axis(
+                object_matrix.a,
+                object_matrix.tx,
+                Twips::new(-516),
+                Twips::new(300),
+                Twips::new(1700),
+                Twips::new(1975),
+            ),
+            y: scaling_grid_axis(
+                object_matrix.d,
+                object_matrix.ty,
+                Twips::new(-3215),
+                Twips::new(-3000),
+                Twips::new(-400),
+                Twips::new(35),
+            ),
+        };
+
+        for viewport_scale in [1.0_f32, 1.3333, 1.6, 2.1333, 3.2] {
+            let parent_matrix = Matrix {
+                a: viewport_scale,
+                d: viewport_scale,
+                tx: Twips::new(4317),
+                ty: Twips::new(9813),
+                ..Default::default()
+            };
+            let base_matrix = parent_matrix * object_matrix;
+            let slices = scaling_grid_slice_render_transforms(&grid, base_matrix);
+            assert_eq!(slices.len(), 9);
+
+            // Adjacent rows must meet at bit-exact integer-pixel Y boundaries.
+            for col in 0..3 {
+                let (_, top_mask) = slices[col];
+                let (_, mid_mask) = slices[3 + col];
+                let (_, bot_mask) = slices[6 + col];
+
+                let top_bottom = top_mask.ty.to_pixels() as f32 + top_mask.d;
+                let mid_top = mid_mask.ty.to_pixels() as f32;
+                let mid_bottom = mid_mask.ty.to_pixels() as f32 + mid_mask.d;
+                let bot_top = bot_mask.ty.to_pixels() as f32;
+
+                assert_eq!(mid_mask.ty.get() % Twips::TWIPS_PER_PIXEL, 0);
+                assert_eq!(bot_mask.ty.get() % Twips::TWIPS_PER_PIXEL, 0);
+                assert!(
+                    (top_bottom - mid_top).abs() < 1e-4,
+                    "top/mid seam gap at scale {viewport_scale}: {top_bottom} vs {mid_top}"
+                );
+                assert!(
+                    (mid_bottom - bot_top).abs() < 1e-4,
+                    "mid/bot seam gap at scale {viewport_scale}: {mid_bottom} vs {bot_top}"
+                );
+            }
+
+            // Adjacent columns must meet at bit-exact integer-pixel X boundaries.
+            for row in 0..3 {
+                let (_, left_mask) = slices[row * 3];
+                let (_, center_mask) = slices[row * 3 + 1];
+                let (_, right_mask) = slices[row * 3 + 2];
+
+                let left_right = left_mask.tx.to_pixels() as f32 + left_mask.a;
+                let center_left = center_mask.tx.to_pixels() as f32;
+                let center_right = center_mask.tx.to_pixels() as f32 + center_mask.a;
+                let right_left = right_mask.tx.to_pixels() as f32;
+
+                assert_eq!(center_mask.tx.get() % Twips::TWIPS_PER_PIXEL, 0);
+                assert_eq!(right_mask.tx.get() % Twips::TWIPS_PER_PIXEL, 0);
+                assert!((left_right - center_left).abs() < 1e-4);
+                assert!((center_right - right_left).abs() < 1e-4);
+            }
+        }
     }
 
     #[test]
