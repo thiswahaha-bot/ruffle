@@ -1105,18 +1105,38 @@ fn scaling_grid_axis(
     let leading_width = inner_min - outer_min;
     let trailing_width = outer_max - inner_max;
 
+    // When the scaled target span is smaller than the combined fixed corners
+    // (leading + trailing), collapse the center slice to zero and shrink both
+    // corners proportionally so they stay within [dest_outer_min, dest_outer_max]
+    // instead of inverting and overshooting outside the object bounds.
+    let dest_span = (i64::from(dest_outer_max.get()) - i64::from(dest_outer_min.get())).abs();
+    let leading_i64 = i64::from(leading_width.get()).max(0);
+    let trailing_i64 = i64::from(trailing_width.get()).max(0);
+    let fixed_span = leading_i64 + trailing_i64;
+    let (eff_leading, eff_trailing) = if fixed_span > 0 && dest_span < fixed_span {
+        let ratio = dest_span as f64 / fixed_span as f64;
+        let clamped_leading = ((leading_i64 as f64 * ratio).round() as i64).clamp(0, dest_span);
+        let clamped_trailing = dest_span - clamped_leading;
+        (
+            Twips::new(clamped_leading as i32),
+            Twips::new(clamped_trailing as i32),
+        )
+    } else {
+        (leading_width, trailing_width)
+    };
+
     let dest = if scale >= 0.0 {
         [
             dest_outer_min,
-            dest_outer_min + leading_width,
-            dest_outer_max - trailing_width,
+            dest_outer_min + eff_leading,
+            dest_outer_max - eff_trailing,
             dest_outer_max,
         ]
     } else {
         [
             dest_outer_min,
-            dest_outer_min - leading_width,
-            dest_outer_max + trailing_width,
+            dest_outer_min - eff_leading,
+            dest_outer_max + eff_trailing,
             dest_outer_max,
         ]
     };
@@ -1571,6 +1591,72 @@ mod tests {
                 assert!((center_right - right_left).abs() < 1e-4);
             }
         }
+    }
+
+    #[test]
+    fn scaling_grid_axis_collapses_corners_proportionally_when_overshrunk() {
+        // Matches PetStoragePanel.swf sortOptionMc background (Sprite id=46, Shape id=45):
+        // 252.5x437 shape with grid x=[61.8..187.05] y=[50.3..152.5], scaled to 0.207 x 0.0449.
+        let axis_x = scaling_grid_axis(
+            0.20698547,
+            Twips::new(0),
+            Twips::new(5),
+            Twips::new(1236),
+            Twips::new(3741),
+            Twips::new(5055),
+        );
+        let axis_y = scaling_grid_axis(
+            0.04486084,
+            Twips::new(20),
+            Twips::new(0),
+            Twips::new(1006),
+            Twips::new(3050),
+            Twips::new(8740),
+        );
+
+        // Interior grid lines must collapse to a single seam strictly inside [dest[0], dest[3]].
+        assert_eq!(axis_x.dest[1], axis_x.dest[2]);
+        assert!(axis_x.dest[0] <= axis_x.dest[1] && axis_x.dest[2] <= axis_x.dest[3]);
+        assert_eq!(axis_y.dest[1], axis_y.dest[2]);
+        assert!(axis_y.dest[0] <= axis_y.dest[1] && axis_y.dest[2] <= axis_y.dest[3]);
+
+        // Leading/trailing split should preserve the 50.3 : 284.5 ratio (~15% / 85%),
+        // not shoot 264px upward or distort 50/50.
+        let y_span = (axis_y.dest[3] - axis_y.dest[0]).get();
+        let y_lead = (axis_y.dest[1] - axis_y.dest[0]).get();
+        assert_eq!(y_span, 392);
+        assert!(
+            (y_lead - 59).abs() <= 1,
+            "expected ~59 twips leading, got {y_lead}"
+        );
+
+        // Negative scale over-shrink must also remain monotonic and bounded.
+        let neg_y = scaling_grid_axis(
+            -0.04486084,
+            Twips::new(412),
+            Twips::new(0),
+            Twips::new(1006),
+            Twips::new(3050),
+            Twips::new(8740),
+        );
+        assert_eq!(neg_y.dest[1], neg_y.dest[2]);
+        assert!(neg_y.dest[0] >= neg_y.dest[1] && neg_y.dest[2] >= neg_y.dest[3]);
+
+        // Hit-testing above the dropdown must not match phantom overshot slices.
+        let object_matrix = Matrix {
+            a: 0.20698547,
+            d: 0.04486084,
+            tx: Twips::new(0),
+            ty: Twips::new(20),
+            ..Default::default()
+        };
+        let grid = ScalingGridInfo {
+            object_matrix_inverse: object_matrix.inverse().unwrap(),
+            x: axis_x,
+            y: axis_y,
+        };
+        let above_point = Point::new(px(25), px(-100));
+        assert!(scaling_grid_hit_test_points(&grid, object_matrix, above_point).is_empty());
     }
 
     #[test]
