@@ -522,7 +522,7 @@ pub fn do_create_text_line<'gc>(
         .expect("Non-empty text should have at least one span")
         .get_text_format();
 
-    apply_format(activation, fallback, format, line_index);
+    apply_format(activation, fallback, format);
 
     // The specified width limits composition, not the display bounds of the
     // resulting line. Recompute those bounds on both create and recreate.
@@ -654,7 +654,6 @@ fn apply_format<'gc>(
     activation: &mut Activation<'_, 'gc>,
     edit_text: EditText<'gc>,
     format: TextFormat,
-    line_index: u32,
 ) {
     // TODO: Handle device font/non-device font properly
     edit_text.set_is_device_font(activation.context, false);
@@ -674,5 +673,4 @@ fn apply_format<'gc>(
         activation.context,
         (measured_text.1 + EditText::GUTTER * 2).to_pixels(),
     );
-    edit_text.set_y(measured_text.1 * line_index as i32);
 }

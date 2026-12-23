@@ -340,6 +340,15 @@ impl<'gc> TDisplayObject<'gc> for TextLine<'gc> {
     fn replace_with(self, _context: &mut UpdateContext<'gc>, _id: CharacterId) {}
 
     fn render_self(self, context: &mut RenderContext<'_, 'gc>) {
+        if !context.is_offscreen
+            && !self
+                .world_bounds(BoundsMode::Engine)
+                .intersects(&context.stage.view_bounds())
+        {
+            // Off-screen; culled
+            return;
+        }
+
         // FTE's origin is at the baseline; a TextField starts at its padded
         // upper left corner. Align the fallback's rendering with the FTE bounds.
         context.transform_stack.push(&Transform {

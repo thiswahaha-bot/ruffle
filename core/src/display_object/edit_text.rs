@@ -2696,7 +2696,10 @@ impl<'gc> TDisplayObject<'gc> for EditText<'gc> {
     fn render_self(self, context: &mut RenderContext<'_, 'gc>) {
         self.apply_autosize_bounds();
 
-        if !context.is_offscreen
+        // FTE `TextLine` owns a detached `EditText` fallback and performs
+        // world-space culling using its own display-tree transform.
+        if !self.is_fte()
+            && !context.is_offscreen
             && !self
                 .world_bounds(BoundsMode::Engine)
                 .intersects(&context.stage.view_bounds())
@@ -2752,16 +2755,23 @@ impl<'gc> TDisplayObject<'gc> for EditText<'gc> {
             }
         }
 
-        context.commands.push_mask();
+        // FTE `TextLine` does not clip glyphs to an internal TextField box,
+        // and its layout width can be as large as `TextLine.MAX_LINE_WIDTH`.
+        let mask = if !self.is_fte() {
+            context.commands.push_mask();
 
-        let mask_bounds = self.0.bounds.get().grow_x(-Self::GUTTER);
-        let mask = Matrix::create_box_from_rectangle(&mask_bounds);
+            let mask_bounds = self.0.bounds.get().grow_x(-Self::GUTTER);
+            let mask = Matrix::create_box_from_rectangle(&mask_bounds);
 
-        context.commands.draw_rect(
-            Color::WHITE,
-            context.transform_stack.transform().matrix * mask,
-        );
-        context.commands.activate_mask();
+            context.commands.draw_rect(
+                Color::WHITE,
+                context.transform_stack.transform().matrix * mask,
+            );
+            context.commands.activate_mask();
+            Some(mask)
+        } else {
+            None
+        };
 
         context.transform_stack.push(&Transform {
             matrix: self.layout_to_local_matrix(),
@@ -2779,12 +2789,14 @@ impl<'gc> TDisplayObject<'gc> for EditText<'gc> {
 
         context.transform_stack.pop();
 
-        context.commands.deactivate_mask();
-        context.commands.draw_rect(
-            Color::WHITE,
-            context.transform_stack.transform().matrix * mask,
-        );
-        context.commands.pop_mask();
+        if let Some(mask) = mask {
+            context.commands.deactivate_mask();
+            context.commands.draw_rect(
+                Color::WHITE,
+                context.transform_stack.transform().matrix * mask,
+            );
+            context.commands.pop_mask();
+        }
 
         if let Some(draw_caret_command) = render_state.draw_caret_command {
             context.commands.commands.push(draw_caret_command);
