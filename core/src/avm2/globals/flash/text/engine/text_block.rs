@@ -500,7 +500,10 @@ pub fn do_create_text_line<'gc>(
         // `TextLine.recreateTextLine` is the caller: completely reset the
         // properties of the passed line and use it.
         line.reset_properties(activation.gc());
-        line.fallback().set_width(activation.context, width);
+        line.fallback().set_width(
+            activation.context,
+            width + (EditText::GUTTER * 2).to_pixels(),
+        );
         line
     } else {
         // `TextLine.createTextLine` is the caller: create a new `TextLine`.
@@ -521,9 +524,9 @@ pub fn do_create_text_line<'gc>(
 
     apply_format(activation, fallback, format, line_index);
 
-    // FIXME: This needs to use `intrinsic_bounds` to measure the width
-    // of the provided text, and set the width of the EditText to that.
-    // Some games depend on this (e.g. Realm Grinder).
+    // The specified width limits composition, not the display bounds of the
+    // resulting line. Recompute those bounds on both create and recreate.
+    text_line.update_text_bounds();
 
     text_line.set_text_block(Some(block), activation.gc());
     text_line.set_specified_width(width);
@@ -554,7 +557,14 @@ fn create_text_line<'gc>(activation: &mut Activation<'_, 'gc>, width: f64) -> Te
     // TODO should we use the caller's movie instead? Does it matter?
     let movie = *activation.context.root_swf;
 
-    let fallback = EditText::new_fte(activation.context, movie, 0.0, 0.0, width, 15.0);
+    let fallback = EditText::new_fte(
+        activation.context,
+        movie,
+        0.0,
+        0.0,
+        width + (EditText::GUTTER * 2).to_pixels(),
+        15.0,
+    );
     let text_line = TextLine::new(activation.context, movie, fallback);
     initialize_for_allocator(activation.context, text_line.into(), class);
 
@@ -660,6 +670,9 @@ fn apply_format<'gc>(
 
     let measured_text = edit_text.measure_text(activation.context);
 
-    edit_text.set_height(activation.context, measured_text.1.to_pixels());
+    edit_text.set_height(
+        activation.context,
+        (measured_text.1 + EditText::GUTTER * 2).to_pixels(),
+    );
     edit_text.set_y(measured_text.1 * line_index as i32);
 }
