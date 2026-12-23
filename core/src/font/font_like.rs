@@ -110,6 +110,9 @@ pub trait FontLike<'gc> {
             self.has_kerning_info() && (self.font_type().is_device() || params.kerning);
 
         let mut x = Twips::ZERO;
+        // FTE uses fractional glyph advances. Round positions, rather than each advance,
+        // to avoid accumulating a one-twip error for every fractional-width glyph.
+        let mut fte_x = 0.0_f64;
         while let Some((pos, c)) = char_indices.next() {
             if let Some(resolution) = self.resolve_glyph(c) {
                 let glyph = resolution.glyph;
@@ -132,6 +135,11 @@ pub trait FontLike<'gc> {
                     } else {
                         unspaced_advance
                     }
+                } else if self.font_type() == FontType::EmbeddedCFF {
+                    fte_x += f64::from(advance.get()) * f64::from(params.height.get())
+                        / f64::from(resolution.font.scale())
+                        + f64::from(params.letter_spacing.get());
+                    Twips::new(fte_x.round() as i32) - x
                 } else {
                     Twips::new((advance.get() as f32 * scale) as i32) + params.letter_spacing
                 };
