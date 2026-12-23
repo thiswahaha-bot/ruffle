@@ -10,7 +10,7 @@ mod text_render_settings;
 pub use atlas::{FontAtlas, FontAtlasGlyph, FontAtlases};
 pub use font_descriptor::FontDescriptor;
 pub use font_face::{FontFace, FontFileData};
-pub use font_like::{EvalParameters, FontLike, GlyphResolution};
+pub use font_like::{EvalParameters, FontLike, GlyphResolution, is_zero_width_ignorable};
 pub use font_renderer::FontRenderer;
 pub use font_renderer::FontRendererGlyphSource;
 pub use font_set::FontSet;
@@ -149,14 +149,21 @@ impl GlyphSource {
     }
 
     pub fn get_by_code_point(&self, code_point: char) -> Option<GlyphRef<'_>> {
+        self.get_by_code_point_with_variation(code_point, None)
+    }
+
+    pub fn get_by_code_point_with_variation(
+        &self,
+        code_point: char,
+        variation: Option<char>,
+    ) -> Option<GlyphRef<'_>> {
         match self {
             GlyphSource::Memory {
                 glyphs,
                 code_point_to_glyph,
                 ..
             } => {
-                // TODO: Properly handle UTF-16/out-of-bounds code points.
-                let code_point = code_point as u16;
+                let code_point = u16::try_from(code_point).ok()?;
                 if let Some(index) = code_point_to_glyph.get(&code_point) {
                     glyphs.get(*index).map(GlyphRef::Direct)
                 } else {
@@ -165,7 +172,7 @@ impl GlyphSource {
             }
             GlyphSource::FontFace { face, .. } => face.get_glyph(code_point).map(GlyphRef::Direct),
             GlyphSource::ExternalRenderer(glyph_source) => {
-                glyph_source.get_by_code_point(code_point)
+                glyph_source.get_by_code_point_with_variation(code_point, variation)
             }
             GlyphSource::Empty => None,
         }
@@ -563,6 +570,16 @@ impl<'gc> Font<'gc> {
         self.0.glyphs.get_by_code_point(c)
     }
 
+    /// Returns a glyph entry by character with an optional presentation
+    /// variation selector (e.g. `U+FE0F`).
+    pub fn get_glyph_for_char_with_variation(
+        &self,
+        c: char,
+        variation: Option<char>,
+    ) -> Option<GlyphRef<'_>> {
+        self.0.glyphs.get_by_code_point_with_variation(c, variation)
+    }
+
     /// Determine if this font contains all the glyphs within a given string.
     pub fn has_glyphs_for_str(self, target_str: &WStr) -> bool {
         for character in target_str.chars() {
@@ -647,7 +664,15 @@ impl<'gc> Font<'gc> {
 
 impl<'gc> FontLike<'gc> for Font<'gc> {
     fn resolve_glyph(&self, c: char) -> Option<GlyphResolution<'_, 'gc>> {
-        self.get_glyph_for_char(c)
+        self.resolve_glyph_with_variation(c, None)
+    }
+
+    fn resolve_glyph_with_variation(
+        &self,
+        c: char,
+        variation: Option<char>,
+    ) -> Option<GlyphResolution<'_, 'gc>> {
+        self.get_glyph_for_char_with_variation(c, variation)
             .map(|glyph| GlyphResolution::new(glyph, *self))
     }
 

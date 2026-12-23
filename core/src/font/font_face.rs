@@ -1,5 +1,5 @@
 use crate::drawing::Drawing;
-use crate::font::{FontMetrics, Glyph};
+use crate::font::{FontMetrics, Glyph, is_zero_width_ignorable};
 use ruffle_render::bitmap::{Bitmap, BitmapFormat};
 use ruffle_render::shape_utils::{DrawCommand, FillRule};
 
@@ -364,6 +364,8 @@ impl FontFace {
                             |a| Twips::new(a as i32),
                         );
                         Some(Glyph::from_drawing(character, advance, drawing))
+                    } else if is_zero_width_ignorable(character) {
+                        Some(Glyph::empty(character))
                     } else {
                         let advance = Twips::new(face.glyph_hor_advance(glyph_id)? as i32);
                         // If we have advance, then this is either an image, SVG or simply missing (ie whitespace)
