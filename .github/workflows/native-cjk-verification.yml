@@ -1,0 +1,62 @@
+name: Native CJK Verification (PR 5)
+on:
+  push:
+    branches:
+      - ci/native-cjk-macos15-intel-fa1b600c
+permissions:
+  contents: read
+jobs:
+  native-fonts:
+    name: Native glyph validation / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact PR source parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = fa1b600c6de0ad2274a7aa99a139d12c0a1180e2
+          git diff HEAD^ HEAD --exit-code -- desktop/src/backends/ui/cjk_fonts.rs desktop/src/backends/ui/font_lookup.rs core/src/library.rs desktop/src/player.rs
+          echo "PR head: $(git rev-parse HEAD^)"
+          uname -a
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+      - name: Ensure genuine Windows CJK fonts are available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:WINDIR\Fonts" | Where-Object { $_.Name -match 'msyh|msjh|simhei|simsun|mingliu' } | Select-Object Name
+          if (-not (Test-Path "$env:WINDIR\Fonts\msyh.ttc") -or -not (Test-Path "$env:WINDIR\Fonts\msjh.ttc")) {
+            try {
+              Get-WindowsCapability -Online | Where-Object { $_.Name -match '^Language\.Fonts\.(Hans|Hant)~' -and $_.State -eq 'NotPresent' } | ForEach-Object { Add-WindowsCapability -Online -Name $_.Name }
+            } catch {
+              Write-Warning "Optional font installation unavailable: $($_.Exception.Message). Probe below will determine whether fonts are actually present."
+            }
+          }
+      - name: Check real installed fonts and outline commands
+        shell: bash
+        run: cargo run --manifest-path ci/native-cjk-probe/Cargo.toml
+      - name: Compile desktop without Fontconfig; verify real Ruffle shapes
+        shell: bash
+        run: cargo test --locked -p ruffle_desktop --no-default-features --features software_video,lzma -- native_ci_real_system_font_shapes --nocapture
+      - name: Run native font selection tests
+        shell: bash
+        run: cargo test --locked -p ruffle_desktop --no-default-features --features software_video,lzma -- cjk_fonts::tests --nocapture
+      - name: Run actual SWF font regressions on the native OS
+        shell: bash
+        run: cargo test --locked -p tests --features lzma --test tests -- fonts/

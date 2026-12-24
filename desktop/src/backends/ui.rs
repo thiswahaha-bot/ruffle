@@ -681,3 +681,6 @@ mod fontconfig {
         Ok(font_queries)
     }
 }
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod native_ci_probe;
