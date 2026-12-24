@@ -1,0 +1,12 @@
+[package]
+name = "native-cjk-probe"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+fontdb = "=0.24.0"
+unic-langid = "=0.9.6"
+tracing = "=0.1.43"
+ttf-parser = "=0.25.1"
